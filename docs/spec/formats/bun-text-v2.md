@@ -61,5 +61,5 @@ This document records only what differs.
 
 ## Pinned oracle
 
-`pm-bun-v2` = `bun@1.4.0`, alongside `bun` = `1.3.14` which writes generation 1 and is
+`pm-bun-v2` = `bun@1.4.3`, alongside `bun` = `1.3.14` which writes generation 1 and is
 the binary that exercises the refusal of a `2`.

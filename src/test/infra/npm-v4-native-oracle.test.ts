@@ -32,7 +32,7 @@ const nodeRange = '^22.22.2 || ^24.15.0 || >=26.0.0'
 const adapter: FrozenOracleAdapter = Object.freeze({
   family: 'npm',
   format: 'npm-4',
-  version: '12.1.0',
+  version: '12.2.1',
   alias: 'pm-npm-12',
   binName: 'npm',
   nativeLockfileVersion: 4,

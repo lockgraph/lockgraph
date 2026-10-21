@@ -37,11 +37,11 @@ const MATRIX: PmEntry[] = [
     nodeRange: '^18.17.0 || >=20.5.0',
   },
   {
-    alias: 'pm-npm-11', binName: 'npm', expectedVersion: '11.20.0', runtime: 'node',
+    alias: 'pm-npm-11', binName: 'npm', expectedVersion: '11.21.1', runtime: 'node',
     nodeRange: '^20.17.0 || >=22.9.0',
   },
   {
-    alias: 'pm-npm-12', binName: 'npm', expectedVersion: '12.1.0', runtime: 'node',
+    alias: 'pm-npm-12', binName: 'npm', expectedVersion: '12.2.1', runtime: 'node',
     nodeRange: '^22.22.2 || ^24.15.0 || >=26.0.0',
   },
   {
@@ -93,11 +93,11 @@ const MATRIX: PmEntry[] = [
     nodeRange: '>=18.12',
   },
   {
-    alias: 'pm-pnpm-10', binName: 'pnpm', expectedVersion: '10.34.5', runtime: 'node',
+    alias: 'pm-pnpm-10', binName: 'pnpm', expectedVersion: '10.34.7', runtime: 'node',
     nodeRange: '>=18.12',
   },
   {
-    alias: 'pm-pnpm-12', binName: 'pnpm', expectedVersion: '12.6.0', runtime: 'native',
+    alias: 'pm-pnpm-12', binName: 'pnpm', expectedVersion: '12.14.0', runtime: 'native',
     nodeRange: '>=18.*',
   },
   { alias: 'bun', binName: 'bun', expectedVersion: '1.3.14', runtime: 'native' },
