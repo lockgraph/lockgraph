@@ -1569,3 +1569,32 @@ redirects that edge onto the patched copy; it does not leave the base reachable.
 **Shrink-only preserved.** The overlay re-targets an already-bound edge (base →
 patched copy); it never drops one. The ladder's dropped-edge set therefore still
 only ever shrinks ([§5.2](#52-the-resolution-ladder-normative)).
+
+### 5.6 One descriptor, one resolution (completion)
+
+A yarn-family lock is keyed by descriptor, so each descriptor has exactly one
+resolution project-wide. A Yarn `resolutions` entry likewise applies to every request
+that matches its pattern, never to one consumer.
+
+Completion therefore binds a dependency it wires as follows:
+
+- **Descriptor identical to an existing entry key** (after protocol normalization):
+  the dependency takes that entry's resolution, even when the version is outside the
+  range. The entry may hold a declared override, a forced `replaceVersion` edit, or the
+  input's own out-of-range key. When the version is outside the range, completion emits
+  `COMPLETION_DESCRIPTOR_RESOLUTION_SHARED` (warning) with the consumer as subject and
+  `descriptor`, `resolution` and `version` as data. A binding that a declared override
+  explains is reused silently.
+- **Any other descriptor**: reuse through find-up, the project-wide search, or a
+  preferred patch variant requires a version that satisfies the range. Otherwise the
+  dependency resolves from the registry.
+
+Emitting two entries under one descriptor is impossible by construction. A target keyed
+by install path or snapshot (npm, pnpm, bun) has no descriptor identity, so the
+exception does not apply there.
+
+> **Measured** · Yarn 1.22.22 · 2026-10-21 · a real project lock after `send`
+> 0.18.0 → 0.19.0 (forced over `express`'s exact `send "0.18.0"`) and `serve-static`
+> 1.15.0 → 1.16.0, which still declares `send "0.18.0"`: the output carries one
+> `send@0.18.0` entry at 0.19.0 for both consumers, and `--frozen-lockfile` accepts it
+> unchanged.

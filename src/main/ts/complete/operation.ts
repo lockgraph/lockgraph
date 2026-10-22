@@ -196,6 +196,7 @@ export async function complete(
     onUnevaluable: options.onUnevaluable,
     budget: options.budget,
     descriptorBindings: descriptorBindingsForTarget(graph, target.format),
+    descriptorKeyed: target.format === 'yarn-classic' || target.format.startsWith('yarn-berry-'),
     packageVariants: packageVariantBindingsForTarget(graph, target.format),
   })
   let completed = result.graph

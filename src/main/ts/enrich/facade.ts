@@ -698,6 +698,7 @@ async function settleRegistryCompletion(
     const completed = await completeTransitives(working, registry.adapter, {
       overrides: policy.overrides,
       descriptorBindings: descriptorBindingsForTarget(working, targetRequest.format),
+      descriptorKeyed: targetRequest.format === 'yarn-classic' || targetRequest.format.startsWith('yarn-berry-'),
       packageVariants: packageVariantBindingsForTarget(working, targetRequest.format),
     })
     const conflictAssessment = await resolutionConflicts(

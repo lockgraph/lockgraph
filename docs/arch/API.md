@@ -463,6 +463,15 @@ optionally retires what it stranded.
 
 Plus [common options](#common-options).
 
+A dependency that `complete` wires reuses an existing version only when that version
+satisfies its range. One exception follows from how Yarn locks are keyed: a yarn-classic
+or yarn-berry lock holds exactly one resolution per descriptor, so a dependency declared
+with a descriptor identical to an existing entry key takes that entry's resolution, even
+outside its range. That happens after a forced `'replaceVersion'` or with the input's own
+out-of-range key. It is reported as a `COMPLETION_DESCRIPTOR_RESOLUTION_SHARED` warning
+naming the consumer, the descriptor and the version, because a plain install may resolve
+that descriptor again unless an override declares it.
+
 **Returns** `CompleteResult` — `{ graph, added: NodeId[], wired: EdgeTriple[], removed: NodeId[], diagnostics }`.
 
 **Throws** `LockfileError` — `COMPLETION_FAILED`, `INVALID_INPUT`.

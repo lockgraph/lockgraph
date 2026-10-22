@@ -256,6 +256,7 @@ output, and receipt failures use `error`.
 | `MODIFY_SENTINEL_REFUSED` | warning | Byte-changing mutation was refused for a sentinel-keyed source. | Materialise a normal source identity first. |
 | `COMPLETION_NODE_ADDED` | info | Tree completion added a registry node. | No action. |
 | `COMPLETION_EDGE_RESOLVED` | info | Completion wired an edge through find-up reuse. | No action. |
+| `COMPLETION_DESCRIPTOR_RESOLUTION_SHARED` | warning | A fresh consumer shares an identical Yarn descriptor's locked resolution outside its range. The consumer is `subject`; `data` records `descriptor`, `resolution`, and `version`. | Inspect the forced mapping; a plain install may re-resolve the descriptor. |
 | `COMPLETION_UNRESOLVED` | warning | A dependency range could not be resolved. | Supply registry data or correct the range. |
 | `COMPLETION_NODE_UNKNOWN` | warning | Registry has no packument for the node. | Check registry/source identity. |
 | `COMPLETION_VERSION_UNKNOWN` | warning | Packument lacks the requested version. | Refresh registry data or choose an available version. |
