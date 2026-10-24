@@ -92,7 +92,10 @@ import {
 
 // === PROJECTION-AWARE STRINGIFY =============================================
 
-export type StringifyDispatchOptions = StringifyDispatchContext
+export type StringifyDispatchOptions = StringifyDispatchContext & {
+  /** Evidenced producer of the parsed source, not the requested target. */
+  readonly sourceVersion?: string
+}
 
 function observedPolicyCarrier(
   format: FormatId,
@@ -206,6 +209,8 @@ export function stringifyProjected(
     options.overrides,
     options.pnpmWorkspaceNames,
     options.targetVersion,
+    options.cacheKey,
+    options.sourceVersion,
   )
   if (blockingProjectionLosses(losses).length === 0 && probeDiagnostics.length > 0) {
     const classified = projectionDiagnosticLosses(probeDiagnostics, format)
@@ -221,7 +226,10 @@ export function stringifyProjected(
     ...preflight.map(item => item.diagnostic),
     ...probeDiagnostics,
     ...losses.map(projectionWarning),
-  ])
+  ].map(diagnostic => options.strict === false
+    && diagnostic.code === 'COMPLETENESS_TARGET_COMPATIBILITY_OVERLAY_REQUIRED'
+    ? { ...diagnostic, severity: 'warning' as const }
+    : diagnostic))
   for (const diagnostic of diagnostics) options.onDiagnostic?.(diagnostic)
   return Object.freeze({ output, diagnostics, losses })
 }
@@ -410,6 +418,7 @@ function parseResolved(
     options.cwd ?? options.workspaceRoot,
     hasFormatAdapterState(format, graph),
     formatAdapterStateSubjects(format, graph),
+    toTarballKey,
   )
   return graph
 }
@@ -1063,6 +1072,8 @@ function projectionOutputDiagnostics(
   overrides?: readonly OverrideConstraint[],
   workspaceNames?: ReadonlyMap<string, string>,
   targetVersion?: string,
+  targetCacheKey?: string,
+  sourceVersion?: string,
 ): readonly Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   if (!checkFormat(target, output)) {
@@ -1097,7 +1108,8 @@ function projectionOutputDiagnostics(
   const overlayGaps = yarnBerryPluginCompatGapDiagnostics(graph, {
     format: target,
     ...(targetVersion === undefined ? {} : { managerVersion: targetVersion }),
-  })
+    ...(targetCacheKey === undefined ? {} : { cacheKey: targetCacheKey }),
+  }, sourceVersion)
   diagnostics.push(...overlayGaps)
   const sourceSnapshot = canonicalProjectionGraphSnapshot(
     graph, target, 'project', comparisonOverrides, workspaceNames)

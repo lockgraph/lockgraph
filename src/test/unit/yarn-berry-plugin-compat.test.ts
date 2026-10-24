@@ -693,10 +693,17 @@ describe('Yarn Berry plugin-compat materializer', () => {
     const unprofiled = stringifyProjected('yarn-berry-v8', refurbished.graph, {
       targetVersion: '4.12.0',
     })
-    expect(unprofiled.diagnostics.some(diagnostic =>
-      diagnostic.code === 'COMPLETENESS_TARGET_COMPATIBILITY_OVERLAY_REQUIRED')).toBe(false)
+    expect(unprofiled.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'COMPLETENESS_TARGET_COMPATIBILITY_OVERLAY_REQUIRED',
+      data: expect.objectContaining({
+        package: 'fsevents',
+        version: '2.3.3',
+        reason: 'missing-profile',
+        profile: expect.objectContaining({ managerVersion: '4.12.0' }),
+      }),
+    }))
     expect(unprofiled.diagnostics.some(diagnostic =>
       diagnostic.code === 'COMPLETENESS_OUTPUT_GRAPH_MISMATCH')).toBe(false)
-    expect(unprofiled.losses).toEqual([])
+    expect(unprofiled.losses).toContainEqual(expect.objectContaining({ class: 'enrichable' }))
   })
 })

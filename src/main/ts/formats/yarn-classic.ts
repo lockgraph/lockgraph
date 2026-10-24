@@ -1097,7 +1097,7 @@ function withSidecarPropagation(graph: Graph, sidecar: YarnClassicSidecar): Grap
       // delegated mutation before wrapping the result again; otherwise public
       // operations such as complete/optimize lose the root required by strict
       // patch reparse verification.
-      inheritMutationLineage(proxy, result.graph)
+      inheritMutationLineage(proxy, result.graph, result.applied)
       // No empty-sidecar fast path: a sidecar emptied by an earlier mutation
       // still has to be rebound and re-wrapped, or the next mutation in the
       // chain returns a bare graph that strict stringify reads as detached.
@@ -1129,7 +1129,7 @@ function withSidecarPropagation(graph: Graph, sidecar: YarnClassicSidecar): Grap
       return { ...result, graph: withSidecarPropagation(result.graph, nextSidecar) }
     },
   }
-  inheritMutationLineage(graph, proxy)
+  inheritMutationLineage(graph, proxy, [])
   // Register the sidecar on the proxy instance too so stringify works when
   // called with the proxy directly (not just with the underlying graph).
   rebindSidecar(proxy, sidecar)

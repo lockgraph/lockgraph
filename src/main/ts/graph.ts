@@ -1481,7 +1481,7 @@ class GraphImpl implements Graph {
     reindex(next)
 
     const nextGraph = new GraphImpl(next)
-    inheritMutationLineage(this, nextGraph)
+    inheritMutationLineage(this, nextGraph, applied)
     return {
       graph:      nextGraph,
       applied,

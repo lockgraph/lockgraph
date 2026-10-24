@@ -750,6 +750,9 @@ export function blockingProjectionLosses(
 }
 
 export function projectionWarning(loss: ProjectionLoss): Diagnostic {
+  if (loss.diagnostic.code === 'COMPLETENESS_TARGET_COMPATIBILITY_OVERLAY_REQUIRED') {
+    return Object.freeze({ ...loss.diagnostic, severity: 'warning' })
+  }
   return projectionDiagnostic(
     loss.class,
     loss.feature,

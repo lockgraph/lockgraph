@@ -11,6 +11,8 @@ import {
   type TarballPayload,
 } from '../graph.ts'
 import type { TargetRequest } from '../completeness/types.ts'
+import { evidenceOf, internalEvidenceOf } from '../completeness/evidence.ts'
+import { adapterMutationLineageOf, hasParsedNodeIdentity, inheritMutationLineage } from '../api/mutation-lineage.ts'
 import type { Packument, PackumentVersion, RegistryAdapter } from '../registry/types.ts'
 import { parse as parseResolution } from '../recipe/resolution.ts'
 import {
@@ -18,14 +20,16 @@ import {
 } from '../recipe/yarn-berry-builtin-compat.ts'
 import {
   effectiveConditionsOfNode,
+  entryKeyDescriptorsOfNode,
+  recordedBerryCacheKey,
   rebindAdapterState as rebindYarnBerryAdapterState,
   withYarnBerryConditions,
   withYarnBerryEntryKeyDescriptors,
 } from '../formats/_yarn-berry-core.ts'
 
 const PINNED_TARGETS = Object.freeze([
-  Object.freeze({ managerVersion: '4.13.0', format: 'yarn-berry-v8' }),
-  Object.freeze({ managerVersion: '4.14.1', format: 'yarn-berry-v9' }),
+  Object.freeze({ managerVersion: '4.13.0', format: 'yarn-berry-v8', cacheKey: '10c0' }),
+  Object.freeze({ managerVersion: '4.14.1', format: 'yarn-berry-v9', cacheKey: '10c0' }),
 ] as const)
 
 interface BarePatchChecksum {
@@ -49,6 +53,7 @@ interface YarnBerryPluginCompatProfile {
   readonly targets: readonly Readonly<{
     managerVersion: string
     format: string
+    cacheKey: string
   }>[]
 }
 
@@ -119,9 +124,10 @@ interface PluginCompatCandidate {
 
 interface YarnBerryPluginCompatGap {
   readonly base: NodeId
-  readonly derivedSibling: NodeId
+  readonly derivedSibling?: NodeId
   readonly packageName: string
   readonly version: string
+  readonly reason: string
 }
 
 export interface YarnBerryPluginCompatResult {
@@ -141,75 +147,139 @@ function profilesForTarget(
   target: TargetRequest,
 ): readonly YarnBerryPluginCompatVersion[] {
   if (target.managerVersion === undefined) return []
+  const cacheKey = 'cacheKey' in target ? target.cacheKey : undefined
   return PLUGIN_COMPAT_PROFILES.flatMap(profile =>
     profile.targets.some(pinned =>
       pinned.managerVersion === target.managerVersion
-      && pinned.format === target.format)
+      && pinned.format === target.format
+      && (cacheKey === undefined || pinned.cacheKey === cacheKey))
       ? profile.versions.map(version => Object.freeze({ profile, version }))
       : [])
 }
 
-/** Detect a missing known sibling without claiming synthesis authority.
- *
- * A pinned target uses only its exact profile. A raw format probe has no
- * manager version, so it may use the format's pinned rows to fail closed on a
- * known missing overlay; it never calls the materializer or broadens
- * `supportsYarnBerryPluginCompat`.
+function profilesForGraph(
+  graph: Graph,
+  target: TargetRequest,
+): readonly YarnBerryPluginCompatVersion[] {
+  const cacheKey = ('cacheKey' in target ? target.cacheKey : undefined)
+    ?? recordedBerryCacheKey(graph)
+  return profilesForTarget(target).filter(({ profile }) => {
+    if (cacheKey !== undefined && !profile.targets.some(pinned =>
+      pinned.managerVersion === target.managerVersion
+      && pinned.format === target.format && pinned.cacheKey === cacheKey)) return false
+    // An observed carrier from another producer era is not evidence for this
+    // row. In particular, never copy a modern hash into a legacy spelling.
+    for (const node of graph.nodes()) {
+      if (node.name !== profile.name || node.patch === undefined) continue
+      const resolution = graph.tarballOf(node.id)?.nativeResolution
+      if (resolution === undefined
+        || yarnBerryBuiltinCompatIdentityOfResolution(resolution) === undefined) continue
+      if (!resolution.includes(`#${builtinSourceOf(profile)}::`)
+        || !resolution.includes(`@patch:${profile.name}@npm%3A`)) return false
+      const descriptors = entryKeyDescriptorsOfNode(graph, node.id)
+      if (descriptors?.some(descriptor =>
+        !descriptor.startsWith(`${profile.name}@patch:${profile.name}@npm%3A`)
+        || !descriptor.endsWith(`#${builtinSourceOf(profile)}`))) return false
+    }
+    return true
+  })
+}
+
+function builtinSiblingBases(graph: Graph): ReadonlySet<NodeId> {
+  const bases = new Set<NodeId>()
+  for (const node of graph.nodes()) {
+    if (node.patch === undefined || node.source !== undefined || node.peerContext.length !== 0) continue
+    if (yarnBerryBuiltinCompatIdentityOfResolution(
+      graph.tarballOf(node.id)?.nativeResolution ?? '',
+    ) !== undefined) bases.add(serializeNodeId(node.name, node.version, []))
+  }
+  return bases
+}
+
+/** A carried identity records the source producer's policy, including absence
+ * of a patch. Other mutations do not turn that observation into a fresh node.
+ * An explicit producer with no matching source evidence is a new target.
+ */
+function carriedFromSourceProducer(
+  graph: Graph,
+  node: Node,
+  target: TargetRequest,
+  sourceVersion?: string,
+): boolean {
+  const lineage = adapterMutationLineageOf(graph)
+  if (lineage === undefined || lineage.sourceFormat !== target.format) return false
+  const source = lineage.parsedSource
+  const producerVersion = sourceVersion
+    ?? internalEvidenceOf(evidenceOf(graph)).source?.version
+    ?? internalEvidenceOf(evidenceOf(source)).source?.version
+  if (target.managerVersion !== undefined && target.managerVersion !== producerVersion) return false
+  const payload = graph.tarballOf(node.id)
+  if (payload?.nativeResolution === undefined && payload?.resolution === undefined) return false
+  return hasParsedNodeIdentity(graph, node)
+}
+
+/** A stock Berry producer applies plugin-compat even when the seed has no
+ * compat entries. Unknown producers/versions therefore lack synthesis
+ * authority, not the requirement for an overlay. Never infer a hash from a
+ * different version or from the lockfile generation alone.
  */
 function gapsForTarget(
   graph: Graph,
   target: TargetRequest,
+  sourceVersion?: string,
 ): readonly YarnBerryPluginCompatGap[] {
-  const profiles = target.managerVersion === undefined
-    ? PLUGIN_COMPAT_PROFILES.flatMap(profile =>
-        profile.targets.some(pinned => pinned.format === target.format)
-          ? profile.versions.map(version => Object.freeze({ profile, version }))
-          : [])
-    : profilesForTarget(target)
+  if (!target.format.startsWith('yarn-berry-')) return []
+  const profiles = profilesForGraph(graph, target)
+  const siblings = builtinSiblingBases(graph)
+  const names = new Set(PLUGIN_COMPAT_PROFILES.map(profile => profile.name))
   const gaps = new Map<NodeId, YarnBerryPluginCompatGap>()
-  for (const entry of profiles) {
-    const baseId = serializeNodeId(entry.profile.name, entry.version, [])
-    const base = graph.getNode(baseId)
-    if (!isBareProfileNode(base, entry)) continue
-    const identity = yarnBerryBuiltinCompatIdentityOfResolution(
-      compatResolution(entry.profile, entry.version),
-    )
-    if (identity === undefined) continue
-    const derivedSibling = serializeNodeId(
-      entry.profile.name,
-      entry.version,
-      [],
-      identity.patch,
-    )
-    if (graph.getNode(derivedSibling) !== undefined) continue
+  for (const base of graph.nodes()) {
+    if (!names.has(base.name) || base.patch !== undefined
+      || base.source !== undefined || base.workspacePath !== undefined
+      || base.peerContext.length !== 0 || siblings.has(base.id)) continue
+    if (carriedFromSourceProducer(graph, base, target, sourceVersion)) continue
     const hasInstallConsumer = [...graph.in(base.id)].some(edge =>
       INSTALL_KINDS.has(edge.kind)
-      && plainBerryDescriptor(edge, entry.profile.name) !== undefined)
+      && plainBerryDescriptor(edge, base.name, base.version) !== undefined)
     if (!hasInstallConsumer) continue
-    gaps.set(derivedSibling, Object.freeze({
+    const entry = profiles.find(entry =>
+      entry.profile.name === base.name && entry.version === base.version)
+    // Keep the expected sibling useful to callers even for an unversioned raw
+    // format probe; it is descriptive only and never grants materialization.
+    const expected = entry ?? PLUGIN_COMPAT_PROFILES.flatMap(profile =>
+      profile.name === base.name && profile.versions.includes(base.version)
+        && profile.targets.some(pinned => pinned.format === target.format)
+        ? [{ profile, version: base.version }] : [])[0]
+    const identity = expected === undefined ? undefined
+      : yarnBerryBuiltinCompatIdentityOfResolution(
+          compatResolution(expected.profile, base.version),
+        )
+    const derivedSibling = identity === undefined ? undefined
+      : serializeNodeId(base.name, base.version, [], identity.patch)
+    gaps.set(base.id, Object.freeze({
       base: base.id,
-      derivedSibling,
-      packageName: entry.profile.name,
-      version: entry.version,
+      ...(derivedSibling === undefined ? {} : { derivedSibling }),
+      packageName: base.name,
+      version: base.version,
+      reason: entry === undefined ? 'missing-profile' : 'missing-sibling',
     }))
   }
   return Object.freeze([...gaps.values()])
 }
 
 /**
- * Report a known Berry target overlay gap caused by bypassing the target-aware
- * enrichment facade. This is diagnostic-only and deliberately does not expose
- * the order-sensitive materializer as public API.
+ * Report an absent Berry overlay, including unmeasured producer/version rows.
  */
 export function yarnBerryPluginCompatGapDiagnostics(
   graph: Graph,
   target: TargetRequest,
+  sourceVersion?: string,
 ): readonly Diagnostic[] {
-  return Object.freeze(gapsForTarget(graph, target).map(gap => Object.freeze({
+  return Object.freeze(gapsForTarget(graph, target, sourceVersion).map(gap => Object.freeze({
     code: 'COMPLETENESS_TARGET_COMPATIBILITY_OVERLAY_REQUIRED',
     severity: 'error' as const,
     subject: gap.base,
-    message: `Berry target-compatibility overlay did not run for ${gap.packageName}@${gap.version}; use enrich() with the pinned target after completion and before refurbish/stringify`,
+    message: `Berry target-compatibility overlay did not run for ${gap.packageName}@${gap.version}; missing ${gap.reason === 'missing-profile' ? 'measured profile' : 'sibling'} for ${target.format} / Yarn ${target.managerVersion ?? 'unknown'}; use enrich() with an exact supported profile or defer to the native producer`,
     data: Object.freeze({
       feature: 'target-compatibility-overlay',
       target: target.format,
@@ -217,7 +287,16 @@ export function yarnBerryPluginCompatGapDiagnostics(
         ? {}
         : { managerVersion: target.managerVersion }),
       base: gap.base,
-      derivedSibling: gap.derivedSibling,
+      package: gap.packageName,
+      version: gap.version,
+      profile: Object.freeze({
+        format: target.format,
+        managerVersion: target.managerVersion ?? null,
+        cacheKey: ('cacheKey' in target ? target.cacheKey : undefined)
+          ?? recordedBerryCacheKey(graph) ?? null,
+      }),
+      reason: gap.reason,
+      ...(gap.derivedSibling === undefined ? {} : { derivedSibling: gap.derivedSibling }),
       api: 'enrich',
     }),
   })))
@@ -259,8 +338,16 @@ function compatVersion(
 export function yarnBerryPluginCompatRegistry(
   registry: RegistryAdapter,
   target: TargetRequest,
+  graph?: Graph,
 ): RegistryAdapter {
-  const profiles = profilesForTarget(target)
+  const eligible = graph === undefined
+    ? profilesForTarget(target)
+    : profilesForGraph(graph, target)
+  const profiles = eligible.filter(entry => {
+    if (graph === undefined) return true
+    const base = graph.getNode(serializeNodeId(entry.profile.name, entry.version, []))
+    return base === undefined || !carriedFromSourceProducer(graph, base, target)
+  })
   if (profiles.length === 0) return registry
 
   const packument = async (name: string): Promise<Packument | undefined> => {
@@ -302,11 +389,11 @@ export function yarnBerryPluginCompatRegistry(
   })
 }
 
-function plainBerryDescriptor(edge: Edge, packageName: string): string | undefined {
-  if (edge.kind === 'peer') return undefined
-  const range = edge.attrs?.overrideRange ?? edge.attrs?.range
-  if (range === undefined) return undefined
+function plainBerryDescriptor(edge: Edge, packageName: string, version: string): string | undefined {
+  if (edge.kind === 'peer' || edge.attrs?.alias !== undefined) return undefined
+  const range = edge.attrs?.overrideRange ?? edge.attrs?.range ?? version
   const normalized = range.includes(':') ? range : `npm:${range}`
+  if (!normalized.startsWith('npm:')) return undefined
   return `${packageName}@${normalized}`
 }
 
@@ -389,6 +476,8 @@ function isBareProfileNode(
 function candidateOf(
   graph: Graph,
   entry: YarnBerryPluginCompatVersion,
+  siblings: ReadonlySet<NodeId>,
+  target: TargetRequest,
 ): PluginCompatCandidate | undefined {
   const { profile, version } = entry
   if (profile.patchChecksum.kind === 'hashed'
@@ -398,6 +487,8 @@ function candidateOf(
   const baseId = serializeNodeId(profile.name, version, [])
   const base = graph.getNode(baseId)
   if (!isBareProfileNode(base, entry)) return undefined
+  if (siblings.has(base.id)) return undefined
+  if (carriedFromSourceProducer(graph, base, target)) return undefined
 
   const nativeResolution = compatResolution(profile, version)
   const identity = yarnBerryBuiltinCompatIdentityOfResolution(nativeResolution)
@@ -417,9 +508,12 @@ function candidateOf(
   const consumers = [...graph.in(base.id)]
     .filter(edge => INSTALL_KINDS.has(edge.kind))
   if (consumers.length === 0) return undefined
+  if (consumers.some(edge => plainBerryDescriptor(edge, profile.name, version) === undefined)) {
+    return undefined
+  }
 
   const baseDescriptors = [...new Set(consumers
-    .map(edge => plainBerryDescriptor(edge, profile.name))
+    .map(edge => plainBerryDescriptor(edge, profile.name, version))
     .filter((value): value is string => value !== undefined))]
     .sort()
   if (baseDescriptors.length === 0) return undefined
@@ -460,8 +554,9 @@ export function materializeYarnBerryPluginCompat(
       rooted: Object.freeze([]),
       unrooted: Object.freeze([]),
     })
-  const candidates = profilesForTarget(target)
-    .map(entry => candidateOf(graph, entry))
+  const siblings = builtinSiblingBases(graph)
+  const candidates = profilesForGraph(graph, target)
+    .map(entry => candidateOf(graph, entry, siblings, target))
     .filter((candidate): candidate is PluginCompatCandidate => candidate !== undefined)
   if (candidates.length === 0) return unchanged()
 
@@ -488,10 +583,17 @@ export function materializeYarnBerryPluginCompat(
   }
 
   const copiedTarballs = new Set<string>()
+  const bases = new Set(candidates.map(candidate => candidate.base.id))
   for (const node of graph.nodes()) {
     const key = toTarballKey(node)
     if (copiedTarballs.has(key)) continue
-    const payload = graph.tarballOf(node.id)
+    const original = graph.tarballOf(node.id)
+    // A freshly minted registry base can have metadata but no resolution
+    // payload. It is now a load-bearing, otherwise unconsumed npm source entry;
+    // make that known registry identity explicit, as the native parser does.
+    const payload = bases.has(node.id) && original?.resolution === undefined
+      ? { ...original, resolution: { type: 'registry' as const } }
+      : original
     if (payload === undefined) continue
     copiedTarballs.add(key)
     builder.setTarball({
@@ -516,7 +618,13 @@ export function materializeYarnBerryPluginCompat(
   const hints = graph.layoutHints()
   if (hints !== undefined) builder.layoutHints(hints)
 
-  const rebound = rebindYarnBerryAdapterState(graph, builder.seal()).graph
+  const rebuilt = builder.seal()
+  inheritMutationLineage(graph, rebuilt, candidates.flatMap(candidate => [
+    { kind: 'node-added' as const, subject: candidate.patchId },
+    { kind: 'tarball-set' as const, subject: toTarballKey(candidate.base) },
+    { kind: 'tarball-set' as const, subject: toTarballKey(candidate.patch) },
+  ]))
+  const rebound = rebindYarnBerryAdapterState(graph, rebuilt).graph
   const descriptors = new Map<NodeId, readonly string[]>()
   const conditions = new Map<NodeId, string>()
   for (const candidate of candidates) {

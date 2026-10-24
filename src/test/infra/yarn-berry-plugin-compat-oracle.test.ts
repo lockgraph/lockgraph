@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { newBuilder, type Graph } from '../../main/ts/graph.ts'
+import { complete, modify, parse, stringify } from '../../main/ts/index.ts'
 import { enrich } from '../../main/ts/enrich/facade.ts'
+import { refurbish } from '../../main/ts/enrich/refurbish.ts'
 import type { Packument, PackumentVersion, RegistryAdapter } from '../../main/ts/registry/types.ts'
 import type { TarballSource } from '../../main/ts/enrich/refurbish.ts'
 import * as yarnBerryV8 from '../../main/ts/formats/yarn-berry-v8.ts'
@@ -15,6 +17,7 @@ import {
   createNativeLock,
   FROZEN_ORACLE_MATRIX,
   runFrozenOracle,
+  runMutableLockfileOracle,
   type FrozenOracleAdapter,
   type FrozenOracleCandidate,
 } from '../helpers/frozen-oracle.ts'
@@ -403,6 +406,7 @@ function sources(profile: CompatOracleCase): Readonly<{
         return packs[name]
       },
       async resolve(name, range) {
+        if (name === profile.name && range.replace(/^npm:/, '') === profile.version) return primary
         const fixture = dependencyFixtures[name as keyof typeof dependencyFixtures]
         return fixture !== undefined && fixture.range === range
           ? versions[name]
@@ -435,11 +439,85 @@ function packageSubtree(lockfile: string, packageName: string): string {
   return blocks.join('\n\n')
 }
 
+function oracleCandidate(lockfile: string, adapter: FrozenOracleAdapter): FrozenOracleCandidate {
+  const target = { format: adapter.format, managerVersion: adapter.version }
+  return {
+    protocol: 'lockgraph-frozen-projection/v1', target, lockfile, companions: [],
+    projectionDigest: `sha256:${createHash('sha256').update(JSON.stringify({
+      target, lockfile, companions: [],
+    })).digest('hex')}`,
+  }
+}
+
+async function addFreshTypescript(adapter: FrozenOracleAdapter) {
+  const profile = compatCases.find(profile => profile.name === 'typescript')!
+  const files = projectFiles(adapter, profile)
+  const emptyFiles = {
+    ...files,
+    'package.json': `${JSON.stringify({
+      ...JSON.parse(files['package.json']!), dependencies: undefined,
+    }, null, 2)}\n`,
+  }
+  const empty = createNativeLock(adapter, emptyFiles)
+  const graph = parse(adapter.format, String(empty['yarn.lock']))
+  expect([...graph.nodes()].some(node => node.patch !== undefined)).toBe(false)
+  const target = { format: adapter.format, managerVersion: adapter.version }
+  const authority = sources(profile)
+  const added = await modify(graph, [{
+    kind: 'addDependency', parent: [...graph.roots()][0]!,
+    name: 'typescript', range: '5.6.2', edge: 'dep',
+  }], { target, sources: { packuments: [authority.registry] } })
+  const completed = await complete(added.graph, {
+    target, seed: added.frontier, sources: { packuments: [authority.registry] },
+  })
+  const hydrated = await refurbish(completed.graph, adapter.format, authority.artifacts, {
+    cacheKey: adapter.format === 'yarn-berry-v6' ? '8c0' : '10c0',
+  })
+  return { graph: hydrated.graph, files, native: String(createNativeLock(adapter, files)['yarn.lock']) }
+}
+
 // `concurrent: false` rather than the removed `describe.sequential` (vitest 5 dropped
 // `sequential` from both the chain and SuiteOptions, leaving only `concurrent`).
 // Sequential is the default, but these cases each drive a real yarn binary against a
 // shared cache, so the intent is stated rather than inherited.
 describe('infra: Yarn Berry builtin-compat family oracle', { concurrent: false }, () => {
+  it('public modify → complete → stringify adds fresh TypeScript to an empty Yarn 4.14.1 lock without a native rewrite', async () => {
+    const adapter = adapters.find(adapter => adapter.native.version === '4.14.1')!
+    const result = await addFreshTypescript(adapter.native)
+    const output = stringify(adapter.native.format, adapter.optimize(result.graph).graph)
+    expect(output).toBe(result.native)
+    const frozen = runFrozenOracle(oracleCandidate(output, adapter.native), adapter.native, result.files)
+    expect(frozen.reason).toBeUndefined()
+    expect(frozen.receipt?.verification).toBe('frozen-verified')
+    const mutable = runMutableLockfileOracle(output, adapter.native, result.files)
+    expect(mutable.reason).toBeUndefined()
+    expect(mutable.status).toBe(0)
+    expect(mutable.lockfile).toBe(output)
+  }, 60_000)
+
+  it('defers an unprofiled Yarn 3 producer whose native install adds a missing variant', async () => {
+    const adapter = FROZEN_ORACLE_MATRIX.find(entry => entry.alias === 'pm-yarn-berry-v6')!
+    const result = await addFreshTypescript(adapter)
+    expect(() => stringify(adapter.format, result.graph)).toThrow(expect.objectContaining({ code: 'ENRICH_REQUIRED' }))
+    const warnings: string[] = []
+    const plain = stringify(adapter.format, result.graph, {
+      strict: false, cacheKey: '8c0',
+      onDiagnostic: diagnostic => {
+        if (diagnostic.severity === 'warning') warnings.push(diagnostic.code)
+      },
+    })
+    expect(warnings).toContain('COMPLETENESS_TARGET_COMPATIBILITY_OVERLAY_REQUIRED')
+    expect(plain).not.toContain('typescript@patch:')
+    const frozen = runFrozenOracle(oracleCandidate(plain, adapter), adapter, result.files)
+    expect(frozen.receipt).toBeUndefined()
+    expect(frozen.reason).toContain('YN0028')
+    const mutable = runMutableLockfileOracle(plain, adapter, result.files)
+    expect(mutable.reason).toBeUndefined()
+    expect(mutable.status).toBe(0)
+    expect(mutable.lockfile).toBe(result.native)
+    expect(mutable.lockfile).not.toBe(plain)
+  }, 60_000)
+
   for (const adapter of adapters) {
     for (const profile of compatCases) {
       it(`${adapter.native.alias} reproduces ${profile.name}@${profile.version} and accepts --immutable unchanged`, async () => {

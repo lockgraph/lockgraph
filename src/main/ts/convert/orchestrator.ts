@@ -655,7 +655,6 @@ function outputProbe(
   const target = options.target.format
   const contract = options.contract
   const sourceEvidence = options.evidence
-  const targetVersion = options.target.managerVersion
   if (!check(target, output)) {
     diagnostics.push(assessedDiagnostic(
       'COMPLETENESS_OUTPUT_FORMAT_REJECTED',
@@ -698,10 +697,7 @@ function outputProbe(
     comparisonOverrides,
     workspaceNames,
   )
-  const overlayGaps = yarnBerryPluginCompatGapDiagnostics(graph, {
-    format: target,
-    ...(targetVersion === undefined ? {} : { managerVersion: targetVersion }),
-  })
+  const overlayGaps = yarnBerryPluginCompatGapDiagnostics(graph, options.target)
   diagnostics.push(...overlayGaps)
   if (sourceSnapshot !== targetSnapshot) {
     debugSnapshotDelta(sourceSnapshot, targetSnapshot)
@@ -1044,6 +1040,7 @@ function stringifyAssessedRuntimeNormalized(
       lineEnding: options.lineEnding,
       cacheKey: options.cacheKey,
       targetVersion: options.target.managerVersion,
+      sourceVersion: state.source?.version,
       overrides: authority === undefined ? undefined : [...authority],
       pnpmWorkspacePeerProjection: workspacePeer.projection,
       pnpmWorkspaceNames: companions?.pnpmWorkspaceNames,

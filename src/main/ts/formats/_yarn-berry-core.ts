@@ -1475,11 +1475,11 @@ function withSidecarPropagation(graph: Graph, sidecar: YarnBerryFamilySidecar): 
       // producing public operation preserves the context strict stringify
       // needs to resolve project-local patch files during its verification
       // reparse.
-      inheritMutationLineage(proxy, result.graph)
+      inheritMutationLineage(proxy, result.graph, result.applied)
       return result
     },
   }
-  inheritMutationLineage(graph, proxy)
+  inheritMutationLineage(graph, proxy, [])
   // Register the sidecar on the proxy instance too so that stringify works
   // when called with the proxy directly (not just with the underlying graph).
   sidecarByGraph.set(proxy, sidecar)
