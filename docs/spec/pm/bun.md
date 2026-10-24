@@ -469,6 +469,12 @@ on-disk encoding lives in those format specs.
   this project's converter, but worth noting: bun is itself a multi-format
   reader.)
 
+A nameless project gets a root `workspaces[""]` block with its dependencies and no
+`name` or `version`.
+
+> **Measured** · bun 1.3.14, 1.4.3 · 2026-10-24 · a project whose `package.json` has no
+> `name` or `version`; a fresh lock also writes `configVersion: 1`.
+
 ### Integrity verification
 
 How bun records and checks the expected digest of a fetched package. The on-disk

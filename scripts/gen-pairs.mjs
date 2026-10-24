@@ -106,6 +106,14 @@ const NODE_FAMILIES = new Set(['npm', 'yarn-classic', 'yarn-berry', 'pnpm', 'bun
 // render() recomputes it into the document's own provenance section.
 const OVERLAY = [
   {
+    // pnpm importer keys contain no project name. npm 11/12 write the known
+    // project directory's basename only at the top level for a nameless root.
+    when: (c) => familyOf(c.from) === 'pnpm' && ['npm-2', 'npm-3', 'npm-4'].includes(c.to),
+    code: '`NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)',
+    fix: '`sources.manifests` (root name) or explicit `cwd` (directory-derived name)',
+    cannot: null,
+  },
+  {
     // A yarn.lock has no project root, omits independent workspace members, and
     // cannot classify dev/peer — CONVERT.md "the two sharp edges".
     when: (c) => c.from === 'yarn-classic',
@@ -299,7 +307,19 @@ this file was generated from:
   all, although a \`yarn.lock\` carries no project root, omits independent workspace
   members, and cannot classify \`dev\` or \`peer\`.
 
-So the generator applies a capability overlay of four rules on top of the declared
+For npm flat targets, a nameless project requires an explicit project root
+(\`cwd\`) so npm's directory-derived top-level name can be reproduced. Without
+either a real root name or that root path, strict output defers with
+\`NPM_ROOT_NAME_UNKNOWN\`; it never promotes the internal importer key to a name.
+
+The matrix's explicit \`format-native-placeholders\` root rule permits only
+synthesized root name/version fields to change when pnpm or Berry is emitted
+as npm or Bun. Recorded or manifest-derived root values must still match
+exactly. The root's other fields, every non-root identity, edge and payload
+remain subject to the existing comparisons; this rule declares no blanket
+workspace-rekey loss. Parser placeholder spelling is not changed.
+
+So the generator applies a capability overlay of ${OVERLAY.length} rules on top of the declared
 contracts, each traceable in \`scripts/gen-pairs.mjs\` to a measured fact. Where the
 two disagree, these rows are the stricter and the more truthful.
 `

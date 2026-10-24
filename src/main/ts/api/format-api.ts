@@ -31,6 +31,7 @@ import {
   attachParsedMutationLineage,
 } from './mutation-lineage.ts'
 import { getFlatSidecar } from '../formats/_npm-core.ts'
+import { berryWorkspaceName, npmTopLevelRootName, rootManifestIdentity } from '../formats/_root-authority.ts'
 import { npm4ManifestExtensionFeatureOf } from '../formats/npm-4.ts'
 import {
   getPnpmOverridesCanonical,
@@ -670,33 +671,41 @@ export interface TargetProjection {
   readonly edgeRanges?: ReadonlyMap<string, string>
   /** Berry renames the workspace root to `<name>@0.0.0-use.local`. */
   readonly nativeBerryWorkspaceRoot?: boolean
+  /** Native root spelling without changing the graph's internal importer identity. */
+  readonly nativeRootFormat?: FormatId
   /** Berry-zip and canonical targets carry a `<cacheKey>/` checksum prefix. */
   readonly berryChecksumCacheKey?: boolean
 }
 
 /**
- * Berry renames a workspace root to `<name>@0.0.0-use.local`. Nodes, edges and
- * the root list all have to agree about that rename, so it is computed once and
- * consulted rather than recomputed per section.
+ * Native formats spell the workspace root differently. Nodes, edges and roots
+ * must agree on that target-only spelling without rewriting the internal graph.
  */
-type RootIdProjection = ReadonlyMap<string, string>
+type RootIdProjection = ReadonlyMap<string, { id: string; name: string; version: string }>
 
-function berryRootIds(graph: Graph, enabled: boolean): RootIdProjection {
-  const ids = new Map<string, string>()
-  if (!enabled) return ids
+function nativeRootIds(graph: Graph, enabled: boolean, format?: FormatId): RootIdProjection {
+  const ids = new Map<string, { id: string; name: string; version: string }>()
+  if (!enabled && format === undefined) return ids
   for (const node of graph.nodes()) {
-    if (node.workspacePath === '') ids.set(node.id, `${node.name}@0.0.0-use.local`)
+    if (node.workspacePath !== '') continue
+    const identity = rootManifestIdentity(graph, node)
+    const bun = format !== undefined && isBunTextFormat(format)
+    const name = enabled ? berryWorkspaceName(graph, node)
+      : bun || format === 'npm-1' ? identity.name ?? '' : npmTopLevelRootName(graph, node) ?? '.'
+    const version = enabled ? '0.0.0-use.local'
+      : format !== undefined && isBunTextFormat(format) ? '0.0.0' : identity.version ?? '0.0.0'
+    ids.set(node.id, { id: `${name}@${version}`, name, version })
   }
   return ids
 }
 
-const rootIdOf = (ids: RootIdProjection, id: string): string => ids.get(id) ?? id
+const rootIdOf = (ids: RootIdProjection, id: string): string => ids.get(id)?.id ?? id
 
 function snapshotNodes(graph: Graph, rootIds: RootIdProjection): readonly unknown[] {
   return sortByStableJson([...graph.nodes()].map(node => stableValue({
     id: rootIdOf(rootIds, node.id),
-    name: node.name,
-    version: rootIds.has(node.id) ? '0.0.0-use.local' : node.version,
+    name: rootIds.get(node.id)?.name ?? node.name,
+    version: rootIds.get(node.id)?.version ?? node.version,
     peerContext: node.peerContext,
     ...(node.patch === undefined ? {} : { patch: node.patch }),
     ...(node.source === undefined ? {} : { source: node.source }),
@@ -813,7 +822,7 @@ export function canonicalGraphSnapshot(
   contract: ConversionContract,
   projection: TargetProjection = {},
 ): string {
-  const rootIds = berryRootIds(graph, projection.nativeBerryWorkspaceRoot ?? false)
+  const rootIds = nativeRootIds(graph, projection.nativeBerryWorkspaceRoot ?? false, projection.nativeRootFormat)
   return JSON.stringify({
     nodes: snapshotNodes(graph, rootIds),
     edges: snapshotEdges(graph, rootIds, projection, contract),
@@ -987,6 +996,7 @@ export function canonicalProjectionGraphSnapshot(
     peerDependencies: projectedPeerDependencies,
     edgeRanges: projectedEdgeRanges,
     nativeBerryWorkspaceRoot: target.startsWith('yarn-berry-'),
+    ...(target.startsWith('npm-') || isBunTextFormat(target) ? { nativeRootFormat: target } : {}),
     berryChecksumCacheKey: targetProfile.capabilities.integrity === 'berry-zip'
       || targetProfile.capabilities.integrity === 'canonical',
   })

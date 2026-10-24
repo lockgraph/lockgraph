@@ -50,7 +50,7 @@ import {
 } from '../recipe/workspace.ts'
 import { cmpStr, sortRecord } from './_npm-flat-types.ts'
 import { optimizeUnreachable } from './_optimize.ts'
-import { locateAuthoritativeRootNode } from './_root-authority.ts'
+import { locateAuthoritativeRootNode, rootManifestIdentity } from './_root-authority.ts'
 import {
   captureUnknownTopLevel,
   mergeUnknownTopLevel,
@@ -1338,7 +1338,8 @@ function captureGraphWorkspaceManifest(
   peerDeclarations: Map<string, string> | undefined,
 ): void {
   if (!omitsSynthesizedName(sidecarManifest, workspaceNode)) {
-    out.name = workspaceNode.name
+    const name = rootManifestIdentity(graph, workspaceNode).name
+    if (name !== undefined) out.name = name
   }
   if (workspaceNode.workspacePath !== '' && !omitsSynthesizedVersion(sidecarManifest, workspaceNode)) {
     out.version = workspaceNode.version

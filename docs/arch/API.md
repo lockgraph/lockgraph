@@ -202,7 +202,10 @@ Plus [common options](#common-options).
 import { readFile } from 'node:fs/promises'
 import { convert } from 'lockgraph'
 
-await convert(await readFile('pnpm-lock.yaml', 'utf8'), { target: 'npm-3' })
+await convert(await readFile('pnpm-lock.yaml', 'utf8'), {
+  target: 'npm-3',
+  cwd: process.cwd(),
+})
 
 await convert(await readFile('yarn.lock', 'utf8'), {
   target: 'yarn-berry-v10',

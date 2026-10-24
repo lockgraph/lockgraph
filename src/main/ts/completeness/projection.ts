@@ -624,6 +624,7 @@ function featureOfDiagnostic(diagnostic: Diagnostic, target: FormatId): string {
 
 function diagnosticRemedy(diagnostic: Diagnostic): ProjectionRemedy {
   const code = diagnostic.code
+  if (code === 'NPM_ROOT_NAME_UNKNOWN') return supply('manifests', '')
   if (code === 'COMPLETENESS_OUTPUT_UNRESOLVED_DECLARATION_DROPPED') {
     return allowLoss()
   }
@@ -651,6 +652,7 @@ function diagnosticLossClass(
     return target.startsWith('yarn-berry-') ? 'berry-checksum' : 'enrichable'
   }
   if (code === 'RECIPE_WORKSPACE_UNRESOLVED'
+    || code === 'NPM_ROOT_NAME_UNKNOWN'
     || code === 'RECIPE_PEER_META_INCOMPLETE'
     || code === 'CONVERT_WORKSPACE_MANIFEST_MISSING'
     || code === 'CONVERT_PATCH_BYTES_UNAVAILABLE'

@@ -1,4 +1,43 @@
 import type { Graph, Node } from '../graph.ts'
+import { evidenceOf, internalEvidenceOf } from '../completeness/evidence.ts'
+import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
+import path from 'node:path'
+
+/** Project identity is not the canonical placeholder used to key an importer. */
+export function rootManifestIdentity(graph: Graph, node: Node): {
+  name?: string
+  version?: string
+} {
+  if (node.workspacePath !== '') return { name: node.name, version: node.version }
+  const state = internalEvidenceOf(evidenceOf(graph))
+  const manifest = state.repositoryManifests?.manifests['']
+  const nameless = node.name === '.' || node.name === ''
+    || (node.name === 'root-workspace-0b6124' && node.version === '0.0.0-use.local')
+  const syntheticVersion = node.version === '0.0.0-use.local'
+    || (node.version === '0.0.0' && (nameless
+      || (state.source?.format === 'yarn-classic' && manifest !== undefined)))
+  return {
+    name: nameless ? manifest?.name : node.name,
+    version: syntheticVersion ? manifest?.version : node.version,
+  }
+}
+
+/** npm alone writes a directory-derived top-level name for a nameless manifest. */
+export function npmTopLevelRootName(graph: Graph, node: Node): string | undefined {
+  const name = rootManifestIdentity(graph, node).name
+  if (name !== undefined) return name
+  const root = adapterMutationLineageOf(graph)?.workspaceRoot
+  if (root === undefined) return undefined
+  const derived = path.basename(path.resolve(root))
+  return derived.length === 0 ? undefined : derived
+}
+
+/** Yarn's measured root-workspace identity depends on the relative path `.`, not cwd. */
+export function berryWorkspaceName(graph: Graph, node: Node): string {
+  return node.workspacePath === ''
+    ? rootManifestIdentity(graph, node).name ?? 'root-workspace-0b6124'
+    : node.name
+}
 
 /**
  * Locate a project root only from evidence that carries project identity.

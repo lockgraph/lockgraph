@@ -136,6 +136,8 @@ export type ReentrancyClass = 'lossless-reentrant' | 'one-way-lossy' | 'asymmetr
 export type ConversionContract = {
   from: FormatId
   to: FormatId
+  /** Root-only native placeholders may change; real identity and all other fields may not. */
+  rootIdentity?: 'format-native-placeholders'
   unsupportedReason?: string
   preserved: PreservedFeature[]
   lost: LossEntry[]
@@ -3607,6 +3609,17 @@ const withNativeBerryWorkspaceBoundary = (
   }
 }
 
+// B3: npm/Bun must not inherit pnpm's synthesized dot name or Berry's
+// producer-only root version. This is not a blanket workspace-rekey loss:
+// the comparison maps only the root, only after checking every real name /
+// version and every non-identity root field. Non-root comparison is unchanged.
+const withNativeRootPlaceholders = (contract: ConversionContract): ConversionContract => {
+  if (contract.unsupportedReason !== undefined
+    || !(contract.from.startsWith('pnpm-') || contract.from.startsWith('yarn-berry-'))
+    || !(contract.to.startsWith('npm-') || contract.to.startsWith('bun-text'))) return contract
+  return { ...contract, rootIdentity: 'format-native-placeholders' }
+}
+
 // npm and yarn-classic carry an absolute registry URL in the lock. A Berry
 // `npm:` locator deliberately does not: without caller registry/cwd, its
 // reparse is the weaker `{type: 'registry'}` fact. ADR-0041 makes that loss
@@ -3722,6 +3735,7 @@ export const CONTRACTS: ConversionContract[] = [
   ...bunGenerationMirror(RAW_CONTRACTS),
   ...BUN_GENERATION_PAIRS,
 ]
+  .map(withNativeRootPlaceholders)
   .map(withNativeBerryWorkspaceBoundary)
   .map(withUndeterminedBerryRegistryBoundary)
   .map(contract =>

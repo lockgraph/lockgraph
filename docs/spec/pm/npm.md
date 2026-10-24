@@ -548,6 +548,14 @@ Key interactions worth stating once:
   > **Measured** · npm 11.20.0 · 2026-09-28 · `@babel/parser@7.29.9`,
   > `npm install --package-lock-only` then `npm ci` on each variant.
 
+- **A nameless project.** When `package.json` has no `name`, npm 8 and later write the
+  project directory's name as the lock's top-level `name`, write no top-level `version`,
+  and give `packages[""]` neither field. npm 6 writes neither field, even when the
+  directory is known.
+
+  > **Measured** · npm 6.14.18, 8.19.4, 11.21.1, 12.2.1 · 2026-10-24 · a project in a
+  > directory named `project` whose `package.json` has no `name` or `version`.
+
 ### Integrity verification
 
 npm verifies that the **bytes it installs are exactly the bytes the lock

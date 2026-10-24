@@ -53,6 +53,7 @@ import { yarnBerryBuiltinCompatIdentityOfResolution } from '../recipe/yarn-berry
 import { ambiguousResolutionDiagnostic, emitDropped, emitIntegrityIncomplete, patchNormalizedDiagnostic, patchPreferredDiagnostic, recipePeerMetaIncomplete, resolutionPinUnresolvedDiagnostic, unknownResolutionDiagnostic } from '../recipe/diagnostics.ts'
 import { catalogResolve, distTagResolve, overrideTargetFor, patchPreferenceFor, semverResolve, type PatchSibling, type SemverCandidate } from '../recipe/descriptor-resolve.ts'
 import { readInstalledManifest, type InstalledManifestMeta } from '../complete/local-manifest.ts'
+import { berryWorkspaceName } from './_root-authority.ts'
 
 // === CONSTANTS ==============================================================
 
@@ -2695,6 +2696,9 @@ function unresolvedDepRefsOfNode(
 }
 
 function entryKeyOfNode(graph: Graph, node: Node): string {
+  if (node.workspacePath === '' && berryWorkspaceName(graph, node) !== node.name) {
+    return `${berryWorkspaceName(graph, node)}@workspace:.`
+  }
   // B-EXACT — same-format round-trip: re-emit the VERBATIM source key descriptors
   // (captured at parse) so the key is byte-identical to what yarn wrote (an
   // ordinary range entry stays range-only; a genuine resolutions-pin keeps its
@@ -2857,7 +2861,9 @@ function entryOfNode(
     // native locator is represented by this fixed sentinel instead; preserving
     // a foreign root version makes `yarn install --immutable` rewrite the lock.
     version: node.workspacePath === undefined ? node.version : '0.0.0-use.local',
-    resolution: resolutionOfNode(node, payload?.resolution, payload?.nativeResolution, emitDiagnostic),
+    resolution: node.workspacePath === '' && berryWorkspaceName(graph, node) !== node.name
+      ? `${berryWorkspaceName(graph, node)}@workspace:.`
+      : resolutionOfNode(node, payload?.resolution, payload?.nativeResolution, emitDiagnostic),
   }
 
   // yarn-berry's on-disk format has a single `dependencies:` block per entry —

@@ -96,7 +96,10 @@ Yarn Classic has one generation, so it has no intra-family axis.
 import { readFile, writeFile } from 'node:fs/promises'
 import { convert } from 'lockgraph'
 
-const lock = await convert(await readFile('pnpm-lock.yaml', 'utf8'), { target: 'npm-3' })
+const lock = await convert(await readFile('pnpm-lock.yaml', 'utf8'), {
+  target: 'npm-3',
+  cwd: process.cwd(),
+})
 await writeFile('package-lock.json', lock)
 ```
 

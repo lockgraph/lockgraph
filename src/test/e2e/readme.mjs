@@ -18,11 +18,13 @@ const js = join(out, 'js')
 
 const fixtures = {
   'simple-pnpm-v9-to-npm3': {
+    manifest: { name: 'case-simple', version: '0.0.0' },
     lock: join(root, 'src/test/resources/fixtures/lockfiles/simple/pnpm-v9.lock'),
     as: 'pnpm-lock.yaml',
     async verify(cwd) {
       const lock = JSON.parse(await readFile(join(cwd, 'package-lock.json'), 'utf8'))
       assert.equal(lock.lockfileVersion, 3)
+      assert.equal(lock.name, 'case-simple')
       assert.deepEqual(Object.keys(lock.packages), ['', 'node_modules/lodash', 'node_modules/ms'])
       assert.equal(lock.packages[''].dependencies.lodash, '4.17.21')
       assert.equal(lock.packages[''].dependencies.ms, '2.1.3')
@@ -31,11 +33,13 @@ const fixtures = {
     },
   },
   'pnpm-v9-to-npm3': {
+    manifest: { name: 'case-simple', version: '0.0.0' },
     lock: join(root, 'src/test/resources/fixtures/lockfiles/simple/pnpm-v9.lock'),
     as: 'pnpm-lock.yaml',
     async verify(cwd) {
       const lock = JSON.parse(await readFile(join(cwd, 'package-lock.json'), 'utf8'))
       assert.equal(lock.lockfileVersion, 3)
+      assert.equal(lock.name, 'case-simple')
       assert.ok(Object.keys(lock.packages).length > 1, 'converted lock has packages')
     },
   },
@@ -191,6 +195,9 @@ for (const example of examples.filter((e) => !e.signature)) {
   await mkdir(join(cwd, 'home'), { recursive: true })
   await mkdir(join(cwd, 'tmp'), { recursive: true })
   await copyFile(fixture.lock, join(cwd, fixture.as))
+  if (fixture.manifest !== undefined) {
+    await writeFile(join(cwd, 'package.json'), `${JSON.stringify(fixture.manifest, null, 2)}\n`)
+  }
 
   const executed = spawnSync(process.execPath, ['--import', denyNetwork, join(js, `${example.id}.js`)], {
     cwd,

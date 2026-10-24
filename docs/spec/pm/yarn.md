@@ -760,6 +760,12 @@ their smallest descriptor.
 > `"@babel/core@^7.12.10", "@babel/core@^7.11.6"` survives a plain install
 > unchanged while it is in sync.
 
+Berry writes a nameless root workspace as `root-workspace-0b6124@workspace:.`, with
+version `0.0.0-use.local` and the same locator as its resolution.
+
+> **Measured** · Yarn 4.18.1 · 2026-10-24 · a project whose `package.json` has no
+> `name` or `version`.
+
 ### 6.2 Registry
 
 Both lineages default to **`registry.yarnpkg.com`** (`npmRegistryServer`),
