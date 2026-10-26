@@ -40,6 +40,7 @@ import {
 import { composeConditionsFromPayload } from '../formats/_yarn-berry-core.ts'
 import { denoDeclarationRangeProjections } from '../formats/_deno-core.ts'
 import { resolveRegistry, type RegistryConfigDialect } from '../registry/config.ts'
+import { discoverRootManifest } from '../convert/input.ts'
 import * as bunText from '../formats/bun-text.ts'
 import * as pnpmV5 from '../formats/pnpm-v5.ts'
 import * as yarnClassic from '../formats/yarn-classic.ts'
@@ -356,6 +357,11 @@ function parseResolved(
   options: ParseOptions = {},
 ): Graph {
   const format = requireFormat(requested, 'parse', input)
+  const root = options.cwd ?? options.workspaceRoot
+  if (root !== undefined && options.manifests === undefined && options.discoverRootManifest !== false) {
+    const manifest = discoverRootManifest(root, format)
+    if (manifest !== undefined) options = { ...options, manifests: { '': manifest } }
+  }
   if (options.sources?.policy !== undefined && options.overrides !== undefined) {
     throw new LockfileError({
       code: 'INVALID_INPUT',
@@ -1102,6 +1108,7 @@ function projectionOutputDiagnostics(
       ? classicManifestsOfGraph(graph)
       : undefined
     reparsed = parse(target, output, {
+      discoverRootManifest: false,
       ...(reparseOverrides.length === 0 ? {} : { overrides: reparseOverrides }),
       ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
       ...(manifests === undefined ? {} : { manifests }),

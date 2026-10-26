@@ -91,7 +91,7 @@ workspace and override material from the project, controlled by `cwd` and
 |---|---|---|---|---|
 | `input` | `string` | yes | | Lockfile text. |
 | `format` | `FormatId` | no | detected | Source format. |
-| `options.cwd` | `string` | no | `process.cwd()` | Discovery start for workspace and policy material, and for the registry the project's own configuration declares. |
+| `options.cwd` | `string` | no | `process.cwd()` | Discovery start for workspace and policy material, and for the registry the project's own configuration declares. When passed explicitly, it also locates the root `package.json`, whose name and version a target that records them (npm) needs; a nameless manifest yields the directory name, as npm does. |
 | `options.registry` | `string` | no | | The registry a lock does not record. Absolute `http(s)`, no query, fragment or credentials. |
 | `options.manifests` | `Record<string, object>` | no | | The project's `package.json` objects, keyed by workspace path. Requires `format`. |
 | `options.sources.policy` | `PmConfigEvidence` | no | discovered | Package-manager configuration evidence. |

@@ -135,7 +135,8 @@ const safeSet = (o: Record<string, string>, k: string, v: string): void => {
 }
 
 const attempt = <T>(fn: () => T): T | undefined => { try { return fn() } catch { return undefined } }
-const read = (p: string): string | undefined => attempt(() => fs.readFileSync(p, 'utf8'))
+/** @internal Shared synchronous project-input seam; unavailable files stay unknown. */
+export const readProjectFileSync = (p: string): string | undefined => attempt(() => fs.readFileSync(p, 'utf8'))
 const stripQuotes = (v: string): string => v.replace(/^["']/, '').replace(/["']$/, '').trim()
 const b64encode = (s: string): string => Buffer.from(s, 'utf8').toString('base64') // Node-14 safe
 const b64decode = (s: string): string => Buffer.from(s, 'base64').toString('utf8')
@@ -379,7 +380,7 @@ export function resolveRegistry(
       : kind === 'bunfig' && env.XDG_CONFIG_HOME
         ? env.XDG_CONFIG_HOME
         : home
-    const text = read(path.join(base, fileNameOf(kind, scope)))
+    const text = readProjectFileSync(path.join(base, fileNameOf(kind, scope)))
     if (text === undefined) continue
     if (kind === 'npmrc') parseNpmrc(text, reg, tokens, basic, env)
     else if (kind === 'yarnrc-yml') parseYarnrcYml(text, reg, tokens, env)

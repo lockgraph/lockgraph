@@ -28,6 +28,8 @@ export function npmTopLevelRootName(graph: Graph, node: Node): string | undefine
   if (name !== undefined) return name
   const root = adapterMutationLineageOf(graph)?.workspaceRoot
   if (root === undefined) return undefined
+  // Knowing a directory does not establish that its manifest is nameless.
+  if (internalEvidenceOf(evidenceOf(graph)).repositoryManifests?.manifests[''] === undefined) return undefined
   const derived = path.basename(path.resolve(root))
   return derived.length === 0 ? undefined : derived
 }

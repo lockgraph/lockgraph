@@ -61,14 +61,16 @@ describe('nameless root projection', () => {
   })
 
   it('uses legacy explicit workspaceRoot without promoting it into a manifest name', () => {
-    const graph = parseInternal(pnpm, 'pnpm-v9', { workspaceRoot: resolve('legacy-project') })
+    const graph = parseInternal(pnpm, 'pnpm-v9', { workspaceRoot: resolve('legacy-project'), manifests: { '': {} } })
     const out = JSON.parse(stringifyInternal(graph, 'npm-3'))
     expect(out.name).toBe('legacy-project')
     expect(out.packages['']).toEqual({})
   })
 
   it('passes an explicit convert cwd through to npm root projection', async () => {
-    const out = JSON.parse(await convert(pnpm, { target: 'npm-3', cwd: resolve('convert-project') }))
+    const out = JSON.parse(await convert(pnpm, {
+      target: 'npm-3', cwd: resolve('convert-project'), sources: { manifests: { 'package.json': '{}' } },
+    }))
     expect(out.name).toBe('convert-project')
     expect(out.packages['']).toEqual({})
   })

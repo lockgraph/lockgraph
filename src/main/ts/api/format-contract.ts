@@ -65,6 +65,8 @@ export interface ParseOptions extends ObserveOptions {
    * declarations + workspace context the lockfile alone cannot carry.
    */
   manifests?: Record<string, Manifest>
+  /** @internal Discovery is already resolved for conversion and output probes. */
+  discoverRootManifest?: boolean
   /**
    * Canonical declared-override context for descriptor binding. This is the
    * direct counterpart to manifest capture and is also used by internal output

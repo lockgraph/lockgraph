@@ -253,9 +253,22 @@ async function mergedEnrichSources(
           options.fs,
         )).manifests
       : supplied
+  const root = options.cwd ?? options.workspaceRoot
+  let discovered: Readonly<Record<string, Manifest>> | undefined
+  if (root !== undefined && supplied === undefined && options.manifests === undefined
+    && prepared.manifests === undefined && (prepared.mode === 'content' || prepared.mode === 'graph')
+    && (prepared.graph === undefined
+      || internalEvidenceOf(evidenceOf(prepared.graph)).repositoryManifests?.manifests[''] === undefined)) {
+    try {
+      discovered = (await prepareManifestSource(['package.json'], prepared.source, root, options.fs)).manifests
+    } catch {
+      // Auto-discovery is optional evidence. Failure must remain unknown, not
+      // fall back to the host filesystem or imply an empty/nameless manifest.
+    }
+  }
   const manifests = mergeManifestSources(
     prepared.source,
-    prepared.manifests,
+    prepared.manifests ?? discovered,
     options.manifests,
     suppliedManifests,
   )
@@ -438,6 +451,7 @@ async function prepareConversionRuntime(
     })
   }
   let graph = prepared.graph ?? parse(prepared.source, prepared.lockfile, {
+    discoverRootManifest: false,
     workspaceRoot: options.workspaceRoot,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     ...(options.registry === undefined ? {} : { registry: options.registry }),

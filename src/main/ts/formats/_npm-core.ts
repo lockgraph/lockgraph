@@ -49,6 +49,7 @@ import {
 import { optimizeUnreachable } from './_optimize.ts'
 import { locateAuthoritativeRootNode, npmTopLevelRootName, rootManifestIdentity } from './_root-authority.ts'
 import { LockfileError } from '../api/errors.ts'
+import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
 import { parseSri, emitSriForRegistry, isEmptyIntegrity } from '../recipe/integrity.ts'
 import {
   emitDropped as patchEmitDropped,
@@ -334,7 +335,9 @@ export function stringifyFamily(
       code: 'NPM_ROOT_NAME_UNKNOWN',
       severity: 'warning',
       subject: rootNode.id,
-      message: 'npm derives a nameless project top-level name from its directory; supply a real manifest name or an explicit project root (cwd/workspaceRoot)',
+      message: adapterMutationLineageOf(graph)?.workspaceRoot === undefined
+        ? 'npm derives a nameless project top-level name from its directory; supply a root manifest and an explicit project root (cwd/workspaceRoot)'
+        : 'root package.json manifest could not be read at the known project root; supply a readable root manifest before npm emission',
       data: { feature: 'root:directory-derived-name' },
     })
   }

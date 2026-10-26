@@ -4,6 +4,7 @@ import { readYaml } from '../formats/_pnpm-yaml.ts'
 import type { Diagnostic, Graph, Manifest, OverrideConstraint, OverridePM } from '../graph.ts'
 import { evidenceOf, internalEvidenceOf } from '../completeness/evidence.ts'
 import { captureOverrides } from '../recipe/overrides.ts'
+import { readProjectFileSync } from '../registry/config.ts'
 import { isDenoFormat, type FormatId } from '../api/format-contract.ts'
 import { expandBraces, matchesGlobSet } from './glob.ts'
 import type {
@@ -206,6 +207,18 @@ export function parseProjectManifest(
     throw invalid(`${filename}: package.json parse failed`, cause)
   }
   return normalizeProjectManifest(value, filename, source)
+}
+
+/** Parse's explicit-root discovery reuses the existing synchronous input reader. */
+export function discoverRootManifest(root: string, source: FormatId): Manifest | undefined {
+  const content = readProjectFileSync(path.resolve(root, 'package.json'))
+  if (content === undefined) return undefined
+  try {
+    return parseProjectManifest(content, 'package.json', source)
+  } catch {
+    // An unusable manifest is unknown, never evidence of a nameless project.
+    return undefined
+  }
 }
 
 /** Normalize a package.json object while ignoring fields the graph does not model. */
