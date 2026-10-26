@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   newBuilder,
   type PackageMetadataField,
@@ -28,9 +28,18 @@ function expectStable(format: FormatId, payload: TarballPayload): string {
   const options = format.startsWith('pnpm-') || format.startsWith('yarn-berry-')
     ? { strict: false }
     : {}
-  const output = stringify(format, graphWith(payload), options)
-  expect(stringify(format, parse(format, output), options)).toBe(output)
-  return output
+  // The public facade has no generatedAt override. Hold both emits at one
+  // instant so the entire provenance header and metadata body stay byte-gated.
+  if (format === 'lockgraph') {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-01T00:00:00.999Z') })
+  }
+  try {
+    const output = stringify(format, graphWith(payload), options)
+    expect(stringify(format, parse(format, output), options)).toBe(output)
+    return output
+  } finally {
+    if (format === 'lockgraph') vi.useRealTimers()
+  }
 }
 
 function expectMetadataFields(format: FormatId, fields: PackageMetadataField[]): void {
@@ -169,7 +178,7 @@ describe('package metadata emitters', () => {
       peerDependenciesMeta: { peer: { optional: true } },
     }
 
-    expectStable('lockgraph', payload)
+    expect(expectStable('lockgraph', payload)).toContain('generatedAt 2026-01-01T00:00:00Z')
     expectMetadataFields('lockgraph', Object.keys(payload) as PackageMetadataField[])
   })
 })

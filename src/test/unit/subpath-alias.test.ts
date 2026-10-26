@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { FormatId } from '../../main/ts/api/format-contract.ts'
 import {
   checkFormat,
@@ -116,13 +116,22 @@ describe('format package boundary — root replacement', () => {
   })
 
   it.each(FORMATS)('replaces direct %s access through the root facade', format => {
-    const input = inputFor(format)
-    expect(root.check(input, format)).toBe(checkFormat(format, input))
-    expect(root.detect(input)).toBe(detectFormat(input))
+    // Compare default lockgraph provenance at one instant, not two wall-clock
+    // reads that can straddle a second. Keep all header/body bytes significant.
+    if (format === 'lockgraph') {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-01T00:00:00.999Z') })
+    }
+    try {
+      const input = inputFor(format)
+      expect(root.check(input, format)).toBe(checkFormat(format, input))
+      expect(root.detect(input)).toBe(detectFormat(input))
 
-    const rootGraph = root.parse(input, format)
-    const registryGraph = parseFormat(format, input)
-    expect(root.stringify(rootGraph, format, { strict: false }))
-      .toBe(stringifyFormat(format, registryGraph))
+      const rootGraph = root.parse(input, format)
+      const registryGraph = parseFormat(format, input)
+      expect(root.stringify(rootGraph, format, { strict: false }))
+        .toBe(stringifyFormat(format, registryGraph))
+    } finally {
+      if (format === 'lockgraph') vi.useRealTimers()
+    }
   })
 })
