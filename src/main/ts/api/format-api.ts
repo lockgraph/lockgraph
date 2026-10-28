@@ -196,6 +196,7 @@ export function stringifyProjected(
   }
   const output = stringifyFormat(format, graph, {
     ...options,
+    sourceFormat: lineage?.sourceFormat,
     onDiagnostic: diagnostic => emittedDiagnostics.push(diagnostic),
   })
   const preflight = projectionPreflightLosses(graph, {

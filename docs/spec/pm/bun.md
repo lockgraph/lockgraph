@@ -475,6 +475,28 @@ A nameless project gets a root `workspaces[""]` block with its dependencies and 
 > **Measured** · bun 1.3.14, 1.4.3 · 2026-10-24 · a project whose `package.json` has no
 > `name` or `version`; a fresh lock also writes `configVersion: 1`.
 
+`configVersion` selects install defaults. With `0` a workspace installs hoisted; with `1`
+it installs isolated, under `node_modules/.bun`, so a dependency declared only by a member
+is not visible from the root. A single package installs hoisted either way. An explicit
+`--linker` overrides the value. A lock without the field installs as `0`, and a plain
+install writes `configVersion: 0` into it; a fresh lock writes `1`. Frozen mode accepts
+all three spellings unchanged.
+
+When bun migrates another manager's lock, it writes `0` from npm and Yarn Classic and
+`1` from pnpm, which keeps each source's layout. It refuses a Yarn Berry lock and creates
+a fresh one with `1`.
+
+| Source lock | single package | workspace |
+| --- | --- | --- |
+| npm (package-lock v3) | `0`, hoisted | `0`, hoisted |
+| pnpm (v9) | `1`, hoisted | `1`, isolated |
+| Yarn Classic | `0`, hoisted | `0`, hoisted |
+| Yarn Berry (v10) | migration refused; fresh `1`, hoisted | migration refused; fresh `1`, isolated |
+
+> **Measured** · bun 1.3.14, 1.4.3 · 2026-10-26 · hermetic projects against a local
+> registry, a plain `bun install` with only the source lock and manifests present, scripts
+> disabled.
+
 ### Integrity verification
 
 How bun records and checks the expected digest of a fetched package. The on-disk

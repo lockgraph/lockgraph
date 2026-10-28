@@ -625,6 +625,7 @@ function featureOfDiagnostic(diagnostic: Diagnostic, target: FormatId): string {
 function diagnosticRemedy(diagnostic: Diagnostic): ProjectionRemedy {
   const code = diagnostic.code
   if (code === 'NPM_ROOT_NAME_UNKNOWN') return supply('manifests', '')
+  if (code === 'BUN_TEXT_LAYOUT_UNKNOWN') return supply('config', 'layout')
   if (code === 'COMPLETENESS_OUTPUT_UNRESOLVED_DECLARATION_DROPPED') {
     return allowLoss()
   }
@@ -652,6 +653,7 @@ function diagnosticLossClass(
     return target.startsWith('yarn-berry-') ? 'berry-checksum' : 'enrichable'
   }
   if (code === 'RECIPE_WORKSPACE_UNRESOLVED'
+    || code === 'BUN_TEXT_LAYOUT_UNKNOWN'
     || code === 'NPM_ROOT_NAME_UNKNOWN'
     || code === 'RECIPE_PEER_META_INCOMPLETE'
     || code === 'CONVERT_WORKSPACE_MANIFEST_MISSING'
@@ -677,6 +679,7 @@ function diagnosticLossClass(
     return 'enrichable'
   }
   if (code === 'RECIPE_FEATURE_DROPPED'
+    || code === 'BUN_TEXT_LAYOUT_UNSUPPORTED'
     || code === 'DENO_JSR_PACKAGES_DROPPED'
     || code === 'DENO_ORPHANED_SECTION_DROPPED'
     || code === 'DENO_REMOTE_PACKAGES_DROPPED'

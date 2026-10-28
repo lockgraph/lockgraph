@@ -214,7 +214,11 @@ this is only how bun-text *carries* it.
 - `lockfileVersion` for bun-text refers to bun's own text-format generation,
   unrelated to the npm integer of the same name — which is why bun's `2` and
   npm-2's `2` collide on detection (see below). Real-world `bun.lock` files also
-  carry a sibling `configVersion` integer the adapter preserves but does not read.
+  carry a sibling `configVersion` integer. Replay preserves it, including its absence.
+  A lock converted from another format gets the value bun's own migration would write
+  ([`bun.md`](../pm/bun.md)): `1` for a single package; for a workspace, `0` from npm or
+  Yarn Classic, `1` from pnpm, the explicit layout when one is known, and otherwise a
+  deferral (`BUN_TEXT_LAYOUT_UNKNOWN`).
 - **This id is generation 1 only.** Generation 2 is its own format,
   [`bun-text-v2`](./bun-text-v2.md) — the id is what selects the integer, so each
   parses only its own and emits only its own, and a graph moves between them by naming

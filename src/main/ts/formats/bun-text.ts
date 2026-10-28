@@ -97,6 +97,8 @@ export interface BunTextParseOptions {
 }
 
 export interface BunTextStringifyOptions {
+  /** @internal Captured source identity for the measured native migration policy. */
+  sourceFormat?: string
   lineEnding?: 'lf' | 'crlf'
   /**
    * Caller-supplied canonical override constraints. bun's `overrides`
@@ -208,8 +210,8 @@ interface BunTextFidelity {
 }
 
 interface BunTextSidecar {
-  /** Native resolver generation. It affects Bun's interpretation of dehoisted
-   *  package tuples and therefore survives same-PM emit. */
+  /** Native default linker policy: 0 is hoisted; 1 isolates workspaces.
+   *  The original value or absence survives same-PM emit. */
   configVersion?: number
   /** Verbatim parsed `packages` structure. Bun may carry multiple scoped keys
    *  that collapse onto one Graph NodeId while resolving dependencies
@@ -853,7 +855,10 @@ export function stringify(
   // one of the 173 real locks, and the reproducibility blocks sit between
   // `workspaces` and it — `patchedDependencies` and `trustedDependencies`
   // before `overrides`, never after `packages`.
-  if (sidecar?.configVersion !== undefined) out.configVersion = sidecar.configVersion
+  const configVersion = sidecar === undefined
+    ? crossFormatConfigVersion(graph, memberNodes.length > 0, options.sourceFormat, emitDiagnostic)
+    : sidecar.configVersion
+  if (configVersion !== undefined) out.configVersion = configVersion
   out.workspaces = workspacesBlock
   // Both blocks are VERBATIM same-format carriers (spec: "round-trips
   // verbatim"), and bun keeps the order the project authored — `trustedDependencies`
@@ -874,6 +879,37 @@ export function stringify(
   const merged = mergeUnknownTopLevel(out, sidecar?.unknownTopLevel)
   const json = renderJsonc(merged)
   return options.lineEnding === 'crlf' ? json.replace(/\n/g, '\r\n') : json
+}
+
+function crossFormatConfigVersion(
+  graph: Graph,
+  hasWorkspaces: boolean,
+  sourceFormat: string | undefined,
+  emitDiagnostic: (diagnostic: Diagnostic) => void,
+): 0 | 1 {
+  // Both pinned Bun generations use hoisted linking for single-package
+  // projects with either value. Use the fresh-lock value, without changing
+  // native replay (which never enters this function).
+  if (!hasWorkspaces) return 1
+  const strategy = graph.layoutHints()?.strategy
+  if (strategy === 'hoisted') return 0
+  if (strategy === 'isolated') return 1
+  if (strategy === undefined) {
+    // Measured Bun 1.3.14/1.4.3 native import policy, not an inference that a
+    // lockfile proves the source project's externally configured linker.
+    if (sourceFormat?.startsWith('pnpm-')) return 1
+    if (sourceFormat?.startsWith('npm-') || sourceFormat === 'yarn-classic') return 0
+  }
+  const source = sourceFormat ?? 'unknown'
+  emitDiagnostic({
+    code: strategy === undefined ? 'BUN_TEXT_LAYOUT_UNKNOWN' : 'BUN_TEXT_LAYOUT_UNSUPPORTED',
+    severity: 'warning',
+    message: `cannot choose Bun workspace configVersion for source ${source}`
+      + (strategy === undefined ? ' without layout evidence' : ` with ${strategy} layout`)
+      + ': 0 means hoisted; 1 means isolated; lenient output preserves the hoisted default with 0',
+    data: { feature: 'layout:bun-default-linker', sourceFormat: source, ...(strategy === undefined ? {} : { strategy }) },
+  })
+  return 0
 }
 
 export function enrich(
