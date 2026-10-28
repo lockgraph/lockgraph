@@ -27,6 +27,8 @@ import {
   GraphError,
   nameOf,
   newBuilder,
+  serializeNodeId,
+  toTarballKey,
   type DependencyManifest,
   type Diagnostic,
   type Edge,
@@ -65,7 +67,13 @@ import {
   unresolvedDependencyData,
 } from '../recipe/unresolved-dependency.ts'
 import type { OverrideConstraint } from '../graph.ts'
-import { registryTarballUrl } from '../recipe/resolution.ts'
+import {
+  DEFAULT_NPM_REGISTRY,
+  parse as parseResolution,
+  registryTarballUrl,
+  sourceDiscriminatorOf,
+  type ResolutionCanonical,
+} from '../recipe/resolution.ts'
 
 // === CONSTANTS ==============================================================
 
@@ -155,6 +163,8 @@ interface BunTextLockfile {
 interface BunTextNodeSidecar {
   inner?: BunTextInner
   packagesKey?: string
+  registrySlot?: string
+  registryResolution?: ResolutionCanonical
 }
 
 interface BunTextWorkspaceSidecar {
@@ -180,6 +190,7 @@ const KNOWN_WORKSPACE_MANIFEST_KEYS = [
 
 interface BunTextPackageEntry {
   id: string
+  regular?: boolean
   inner?: BunTextInner
   integrity?: string
 }
@@ -352,7 +363,7 @@ export function parse(
   // Pass 2: emit workspace-manifest edges. workspace-protocol ranges resolve
   // via `workspaceByPath` (member name lookup); plain ranges resolve via
   // the flat package index.
-  const packageByName = buildPackageByName(context.packages)
+  const packageByName = buildPackageByName(context.entriesByKey)
   addWorkspaceManifestEdges(context, packageByName)
 
   // Pass 3: emit packages inner-block edges. Resolution uses a per-consumer
@@ -602,7 +613,7 @@ function addPackageEntryEdges(
     if (entry.inner === undefined) continue
     if (emittedSrc.has(entry.id)) continue
     emittedSrc.add(entry.id)
-    const consumerScope = buildConsumerScope(packagesKey, context.packages, packageByName)
+    const consumerScope = buildConsumerScope(packagesKey, context.entriesByKey, packageByName)
     addBlockEdges(
       context.builder,
       context.diagnostics,
@@ -704,7 +715,9 @@ function registerRegularPackageEntry(
     return
   }
   const { name, version } = parsed
-  const nodeId = `${name}@${version}`
+  const resolution = bunTupleResolution(name, version, raw[1], context.options.registryFor)
+  const source = resolution === undefined ? undefined : sourceDiscriminatorOf(resolution)
+  const nodeId = serializeNodeId(name, version, [], undefined, source)
   const inner = (raw.length >= 3 && raw[2] !== null && typeof raw[2] === 'object' && !Array.isArray(raw[2]))
     ? raw[2] as BunTextInner
     : undefined
@@ -719,30 +732,44 @@ function registerRegularPackageEntry(
       name,
       version,
       peerContext: [],
+      ...(source === undefined ? {} : { source }),
     })
-    setBunTarball(context, name, version, nodeId, integrity, raw[1] === '')
+    setBunTarball(context, name, version, source, nodeId, integrity, resolution)
   }
-  context.nodeSidecar.set(nodeId, { inner, packagesKey })
-  context.entriesByKey.set(packagesKey, { id: nodeId, inner, integrity })
+  context.nodeSidecar.set(nodeId, { inner, packagesKey,
+    ...(typeof raw[1] === 'string' ? { registrySlot: raw[1] } : {}),
+    ...(resolution === undefined ? {} : { registryResolution: resolution }),
+  })
+  context.entriesByKey.set(packagesKey, { id: nodeId, inner, integrity, regular: true })
+}
+
+function bunTupleResolution(
+  name: string,
+  version: string,
+  slot: unknown,
+  registryFor?: BunTextParseOptions['registryFor'],
+): ResolutionCanonical | undefined {
+  // A nonempty URL is positive lock-borne authority, ahead of external config.
+  // An empty slot records no host and must not imply the public registry.
+  if (typeof slot === 'string' && /^https?:\/\//.test(slot)) return parseResolution(slot)
+  if (slot !== '') return undefined
+  const registry = registryFor?.(name)
+  return registry === undefined
+    ? { type: 'registry' }
+    : { type: 'tarball', url: registryTarballUrl(name, version, registry) }
 }
 
 function setBunTarball(
   context: BunTextParseContext,
   name: string,
   version: string,
+  source: string | undefined,
   nodeId: string,
   integrity: string | undefined,
-  isRegistry: boolean,
+  resolution: ResolutionCanonical | undefined,
 ): void {
-  if (!isRegistry && integrity === undefined) return
-  const registry = context.options.registryFor?.(name)
-  const payload: TarballPayload = isRegistry
-    ? {
-        resolution: registry === undefined
-          ? { type: 'registry' }
-          : { type: 'tarball', url: registryTarballUrl(name, version, registry) },
-      }
-    : {}
+  if (resolution === undefined && integrity === undefined) return
+  const payload: TarballPayload = resolution === undefined ? {} : { resolution }
   if (integrity !== undefined) {
     const parsed = parseSri(integrity, 'sri')
     if (isEmptyIntegrity(parsed)) {
@@ -751,7 +778,7 @@ function setBunTarball(
       payload.integrity = parsed
     }
   }
-  context.builder.setTarball({ name, version }, payload)
+  context.builder.setTarball({ name, version, ...(source === undefined ? {} : { source }) }, payload)
 }
 
 export function stringify(
@@ -833,7 +860,7 @@ export function stringify(
     const tarballSrc = graph.tarballOf(node.id)
     const integrity = emitSriForRegistry(tarballSrc?.integrity, tarballSrc?.nativeResolution) ?? ''
     const key = chooseNodeEmitKey(graph, node, sidecar, packagesBlock)
-    packagesBlock[key] = [`${node.name}@${node.version}`, '', inner, integrity]
+    packagesBlock[key] = [`${node.name}@${node.version}`, registrySlotForNode(graph, node, options.sourceFormat), inner, integrity]
   }
 
   // Top-level fidelity blocks (spec/formats/bun-text.md). Key
@@ -879,6 +906,53 @@ export function stringify(
   const merged = mergeUnknownTopLevel(out, sidecar?.unknownTopLevel)
   const json = renderJsonc(merged)
   return options.lineEnding === 'crlf' ? json.replace(/\n/g, '\r\n') : json
+}
+
+function registrySlotForNode(graph: Graph, node: Node, sourceFormat?: string): string {
+  const payload = graph.tarballOf(node.id)
+  const resolution = payload?.resolution
+  const sidecar = sidecarByGraph.get(graph)?.nodes.get(node.id)
+  const nativeSlot = sidecar?.registrySlot
+  // Same-family replay (including an invalidated package-table replay) retains
+  // its own spelling; stale positive URL sidecars cannot override a mutation.
+  if (nativeSlot === '' && (resolution?.type === 'registry'
+    || (resolution?.type === 'tarball' && sidecar?.registryResolution?.type === 'tarball'
+      && sidecar.registryResolution.url === resolution.url))) return ''
+  if (resolution?.type !== 'tarball') return ''
+  if (nativeSlot !== undefined) {
+    const native = parseResolution(nativeSlot)
+    if (native.type === 'tarball' && native.url === resolution.url) return nativeSlot
+  }
+  const url = resolution.url
+  if (url === registryTarballUrl(node.name, node.version, DEFAULT_NPM_REGISTRY)
+    || (sourceFormat === 'yarn-classic'
+      && url === registryTarballUrl(node.name, node.version, 'https://registry.yarnpkg.com'))) return ''
+  // Both Bun generations preserve Classic's recorded custom #sha1 verbatim.
+  // Reattach only when that forensic sidecar still names the canonical URL.
+  if (sourceFormat === 'yarn-classic' && payload?.nativeResolution !== undefined) {
+    const native = parseResolution(payload.nativeResolution)
+    if (native.type === 'tarball' && native.url === url) return payload.nativeResolution
+  }
+  // Deliberately do not reproduce pnpm migration's loss of a recorded URL in
+  // favor of a target default registry that stringify has no authority to know.
+  return url
+}
+
+/** Target carrier reduction only: known source authority stays on Graph.
+ * Bun's measured empty spelling cannot recover a host on a standalone parse. */
+export function projectedCanonicalResolutions(
+  graph: Graph,
+  sourceFormat?: string,
+): ReadonlyMap<string, ResolutionCanonical> | undefined {
+  const projected = new Map<string, ResolutionCanonical>()
+  for (const node of graph.nodes()) {
+    if (node.workspacePath !== undefined) continue
+    const resolution = graph.tarballOf(node.id)?.resolution
+    if (resolution?.type === 'tarball' && registrySlotForNode(graph, node, sourceFormat) === '') {
+      projected.set(toTarballKey(node), { type: 'registry' })
+    }
+  }
+  return projected.size === 0 ? undefined : projected
 }
 
 function crossFormatConfigVersion(
@@ -994,7 +1068,7 @@ export function optimize(
     seeds: Array.from(graph.roots()),
     compare: cmpStr,
     edgeSeparator: ' ',
-    tarballInputs: node => ({ name: node.name, version: node.version, patch: node.patch }),
+    tarballInputs: node => ({ name: node.name, version: node.version, patch: node.patch, source: node.source }),
     skipMissingTarballs: true,
   })
 
@@ -1213,17 +1287,13 @@ function parseWorkspaceRef(token: string): { name: string; path: string } | unde
 // are top-level keys c a single `/` and a leading `@`; de-hoisted entries
 // (`<consumer>/<dep>`) carry a `/` without the leading `@` and are SKIPPED here —
 // `buildConsumerScope` layers them in per-consumer.
-function buildPackageByName(packages: Record<string, unknown[]>): Map<string, string> {
+function buildPackageByName(entries: ReadonlyMap<string, BunTextPackageEntry>): Map<string, string> {
   const byName = new Map<string, string>()
-  for (const [packagesKey, raw] of Object.entries(packages)) {
-    if (!Array.isArray(raw) || raw.length < 2) continue
-    const idToken = raw[0]
-    if (typeof idToken !== 'string') continue
-    const parsed = parsePackageId(idToken)
-    if (parsed === undefined) continue
+  for (const [packagesKey, entry] of entries) {
+    if (!entry.regular) continue
     if (!packagesKey.includes('/') || packagesKey.startsWith('@')) {
       if (!byName.has(packagesKey)) {
-        byName.set(packagesKey, `${parsed.name}@${parsed.version}`)
+        byName.set(packagesKey, entry.id)
       }
     }
   }
@@ -1232,23 +1302,19 @@ function buildPackageByName(packages: Record<string, unknown[]>): Map<string, st
 
 function buildConsumerScope(
   consumerKey: string,
-  packages: Record<string, unknown[]>,
+  entries: ReadonlyMap<string, BunTextPackageEntry>,
   flatByName: Map<string, string>,
 ): Map<string, string> {
   // Returns a name -> NodeId map with de-hoisted overrides applied.
   // De-hoisted keys: `<consumerKey>/<dep-name>`.
   const scoped = new Map<string, string>(flatByName)
   const prefix = `${consumerKey}/`
-  for (const [pkgKey, raw] of Object.entries(packages)) {
+  for (const [pkgKey, entry] of entries) {
+    if (!entry.regular) continue
     if (!pkgKey.startsWith(prefix)) continue
     const localName = pkgKey.slice(prefix.length)
-    if (!Array.isArray(raw) || raw.length === 0) continue
-    const idToken = raw[0]
-    if (typeof idToken !== 'string') continue
-    const parsed = parsePackageId(idToken)
-    if (parsed === undefined) continue
     // De-hoist shadows the flat-hoist key for this consumer.
-    scoped.set(localName, `${parsed.name}@${parsed.version}`)
+    scoped.set(localName, entry.id)
   }
   return scoped
 }

@@ -497,6 +497,32 @@ a fresh one with `1`.
 > registry, a plain `bun install` with only the source lock and manifests present, scripts
 > disabled.
 
+The second slot of a package tuple is the package's tarball URL, or empty for the default
+registry. When bun migrates another manager's lock it writes:
+
+| Source | Recorded tarball URL | Slot (no registry config) | Slot (local default in `.npmrc` or `bunfig.toml`) |
+| --- | --- | --- | --- |
+| npm | `registry.npmjs.org` | empty | empty |
+| npm | `registry.yarnpkg.com`, custom | the recorded URL | the recorded URL |
+| Yarn Classic | `registry.npmjs.org`, `registry.yarnpkg.com` | empty | empty |
+| Yarn Classic | custom | the recorded URL, including its `#sha1` fragment | the same |
+| pnpm | any | empty | a URL built from the configured default; the recorded URL is ignored |
+
+Frozen mode accepts an empty slot, the migration's own spelling and the explicit recorded
+URL alike, and a plain install leaves each of them unchanged. An explicit custom URL is
+fetched from that host on a cold cache.
+
+> **Measured** · bun 1.3.14, 1.4.3 · 2026-10-28 · source locks written by npm 11.21.1,
+> pnpm 10.34.7 (with tarball URLs) and Yarn 1.22.22 against a hermetic registry. 72
+> migrations, plus 216 spelling controls with a frozen and a plain install each.
+
+lockgraph writes the same slot when it converts into bun-text, with one deliberate exception:
+a pnpm lock's recorded custom or `registry.yarnpkg.com` URL is kept explicit. Bun's own
+migration would discard it for whatever default is configured, and lockgraph has no target
+registry configuration to reproduce that choice. An explicit tuple URL in a bun lock is
+parsed as the package's resolution, so a package from a custom registry is identified by its
+source, as it is when parsed from npm or Yarn Classic.
+
 ### Integrity verification
 
 How bun records and checks the expected digest of a fetched package. The on-disk

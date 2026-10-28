@@ -112,19 +112,13 @@ describe('infra: nameless root native producer and conversion oracles', () => {
     }, 60_000)
 
     for (const target of adapters.filter(item => item.family === 'bun' || item.family === 'yarn-berry')) {
-      it(`${source} -> ${target.alias}: frozen accepts and ordinary install preserves the nameless root`, context => {
+      it(`${source} -> ${target.alias}: frozen accepts and mutable producer preserves the nameless root`, context => {
         if (registry.registry === undefined) return context.skip(registry.unavailableReason)
         const graph = sourceGraph(source, target)
-        const classicBunResolutionGap = source === 'pm-yarn-1' && target.family === 'bun'
-        if (classicBunResolutionGap) {
-          // Existing Bun tuple projection loses the explicit source tarball URL
-          // to an undetermined registry fact. Preserve the fail-closed boundary;
-          // the lenient native probe below measures only root spelling.
-          expect(() => stringify(graph, target.format)).toThrow(expect.objectContaining({ code: 'IRREDUCIBLE_LOSS' }))
-        }
+        // B7 closes the recorded Classic registry projection gap: these
+        // conversions now use the strict path, with no lenient exemption.
         const output = stringify(graph, target.format, {
           ...(target.family === 'yarn-berry' ? { cacheKey: '10c0' } : {}),
-          ...(classicBunResolutionGap ? { strict: false } : {}),
         })
         expect(graph.getNode('.@0.0.0')).toBeDefined()
         const files = projectFiles(target)
@@ -136,11 +130,14 @@ describe('infra: nameless root native producer and conversion oracles', () => {
         expect(plain.status).toBe(0)
         if (target.family === 'yarn-berry') expect(plain.lockfile).toBe(output)
         else {
-          // Existing cross-format Bun output also normalizes configVersion and
-          // registry tuples on ordinary install. Do not call that whole-file
-          // byte-stable: this assertion isolates the B3 root projection only.
+          // This older mutable helper runs Bun with --lockfile-only, not an
+          // ordinary install: it recalculates the tuple URL against its local
+          // default registry. Keep this B3 check scoped to root preservation.
+          // The B7 tuple oracle separately proves WHOLE-lock ordinary-install
+          // byte identity without normalization, using real cold-cache fetches.
           const workspaceBlock = (text: string) => text.match(/"workspaces": \{\n([\s\S]*?)\n  \},/u)?.[0]
           expect(workspaceBlock(plain.lockfile!)).toBe(workspaceBlock(output))
+          expect(plain.lockfile).toContain('"configVersion": 1')
         }
       }, 60_000)
     }

@@ -7,7 +7,7 @@ import type {
   PackageMetadataField,
   TarballPayload,
 } from '../graph.ts'
-import { toTarballKey } from '../graph.ts'
+import { serializeNodeId, toTarballKey } from '../graph.ts'
 import { isBunTextFormat } from './format-contract.ts'
 import { LockfileError } from './errors.ts'
 import type {
@@ -67,6 +67,7 @@ import { governingOverrideFor } from '../recipe/descriptor-resolve.ts'
 import {
   emitBerryChecksum,
   emitSri,
+  emitSriForRegistry,
   parseBerryChecksum,
   parseSri,
   type Integrity,
@@ -75,6 +76,7 @@ import {
   DEFAULT_NPM_REGISTRY,
   parse as parseResolution,
   registryTarballUrl,
+  sourceDiscriminatorOf,
   stringifyForYarnBerry,
   type ResolutionCanonical,
 } from '../recipe/resolution.ts'
@@ -688,12 +690,33 @@ export interface TargetProjection {
  * Native formats spell the workspace root differently. Nodes, edges and roots
  * must agree on that target-only spelling without rewriting the internal graph.
  */
-type RootIdProjection = ReadonlyMap<string, { id: string; name: string; version: string }>
+type RootIdProjection = ReadonlyMap<string, {
+  id: string; name: string; version: string; source?: string; tarballKey?: string
+}>
 
 function nativeRootIds(graph: Graph, enabled: boolean, format?: FormatId): RootIdProjection {
-  const ids = new Map<string, { id: string; name: string; version: string }>()
+  const ids = new Map<string, { id: string; name: string; version: string; source?: string; tarballKey?: string }>()
   if (!enabled && format === undefined) return ids
+  const pnpmToBun = format !== undefined && isBunTextFormat(format)
+    && adapterMutationLineageOf(graph)?.sourceFormat.startsWith('pnpm-') === true
   for (const node of graph.nodes()) {
+    // pnpm's native name@version keys do not include a recorded tarball host.
+    // Bun recovers that discriminator from its explicit URL slot. Compare the
+    // same positive URL under the target's identity without mutating either
+    // graph, changing pnpm parse, or suppressing any resolution comparison.
+    if (pnpmToBun && node.workspacePath === undefined) {
+      const resolution = graph.tarballOf(node.id)?.resolution
+      if (resolution?.type === 'tarball') {
+        const source = sourceDiscriminatorOf(resolution)
+        ids.set(node.id, {
+          id: serializeNodeId(node.name, node.version, node.peerContext, node.patch, source),
+          name: node.name, version: node.version,
+          ...(source === undefined ? {} : { source }),
+          tarballKey: toTarballKey({ ...node, source }),
+        })
+      }
+      continue
+    }
     if (node.workspacePath !== '') continue
     const identity = rootManifestIdentity(graph, node)
     const bun = format !== undefined && isBunTextFormat(format)
@@ -701,7 +724,9 @@ function nativeRootIds(graph: Graph, enabled: boolean, format?: FormatId): RootI
       : bun || format === 'npm-1' ? identity.name ?? '' : npmTopLevelRootName(graph, node) ?? '.'
     const version = enabled ? '0.0.0-use.local'
       : format !== undefined && isBunTextFormat(format) ? '0.0.0' : identity.version ?? '0.0.0'
-    ids.set(node.id, { id: `${name}@${version}`, name, version })
+    ids.set(node.id, { id: `${name}@${version}`, name, version,
+      ...(node.source === undefined ? {} : { source: node.source }),
+    })
   }
   return ids
 }
@@ -709,15 +734,18 @@ function nativeRootIds(graph: Graph, enabled: boolean, format?: FormatId): RootI
 const rootIdOf = (ids: RootIdProjection, id: string): string => ids.get(id)?.id ?? id
 
 function snapshotNodes(graph: Graph, rootIds: RootIdProjection): readonly unknown[] {
-  return sortByStableJson([...graph.nodes()].map(node => stableValue({
-    id: rootIdOf(rootIds, node.id),
-    name: rootIds.get(node.id)?.name ?? node.name,
-    version: rootIds.get(node.id)?.version ?? node.version,
-    peerContext: node.peerContext,
-    ...(node.patch === undefined ? {} : { patch: node.patch }),
-    ...(node.source === undefined ? {} : { source: node.source }),
-    ...(node.workspacePath === undefined ? {} : { workspacePath: node.workspacePath }),
-  })))
+  return sortByStableJson([...graph.nodes()].map(node => {
+    const source = rootIds.has(node.id) ? rootIds.get(node.id)!.source : node.source
+    return stableValue({
+      id: rootIdOf(rootIds, node.id),
+      name: rootIds.get(node.id)?.name ?? node.name,
+      version: rootIds.get(node.id)?.version ?? node.version,
+      peerContext: node.peerContext,
+      ...(node.patch === undefined ? {} : { patch: node.patch }),
+      ...(source === undefined ? {} : { source }),
+      ...(node.workspacePath === undefined ? {} : { workspacePath: node.workspacePath }),
+    })
+  }))
 }
 
 function snapshotEdges(
@@ -773,7 +801,12 @@ function snapshotEdges(
     }))
 }
 
-function snapshotTarballs(graph: Graph, projection: TargetProjection): readonly unknown[] {
+function snapshotTarballs(graph: Graph, projection: TargetProjection, nodeIds: RootIdProjection): readonly unknown[] {
+  const keys = new Map<string, string>()
+  for (const node of graph.nodes()) {
+    const targetKey = nodeIds.get(node.id)?.tarballKey
+    if (targetKey !== undefined) keys.set(toTarballKey(node), targetKey)
+  }
   return [...graph.tarballs()].flatMap(([key, payload]) => {
     const resolution = projection.resolutions?.has(key)
       ? projection.resolutions.get(key)
@@ -813,7 +846,7 @@ function snapshotTarballs(graph: Graph, projection: TargetProjection): readonly 
     // field (a completed node carrying only `engines`) projects to `{}`; the target
     // reparse emits no tarball entry for such a node, so omit it for a symmetric
     // snapshot — an empty payload carries no canonical fact (CASE-A).
-    return Object.keys(projected).length === 0 ? [] : [[key, stableValue(projected)] as const]
+    return Object.keys(projected).length === 0 ? [] : [[keys.get(key) ?? key, stableValue(projected)] as const]
   })
     .sort(([left], [right]) => left.localeCompare(right))
 }
@@ -834,7 +867,7 @@ export function canonicalGraphSnapshot(
     nodes: snapshotNodes(graph, rootIds),
     edges: snapshotEdges(graph, rootIds, projection, contract),
     roots: [...graph.roots()].map(id => rootIdOf(rootIds, id)).sort(),
-    tarballs: snapshotTarballs(graph, projection),
+    tarballs: snapshotTarballs(graph, projection, rootIds),
   })
 }
 
@@ -853,15 +886,17 @@ function projectedTargetIntegrities(
 
   const projected = new Map<string, Integrity | undefined>()
   for (const [key, payload] of graph.tarballs()) {
-    if (payload.integrity === undefined) continue
+    if (payload.integrity === undefined && !isBunTextFormat(target)) continue
     if (family === 'berry-zip') {
-      const checksum = emitBerryChecksum(payload.integrity)
+      const checksum = emitBerryChecksum(payload.integrity!)
       projected.set(key, checksum === undefined
         ? undefined
         : parseBerryChecksum(checksum).integrity)
       continue
     }
-    const sri = emitSri(payload.integrity)
+    const sri = isBunTextFormat(target)
+      ? emitSriForRegistry(payload.integrity, payload.nativeResolution)
+      : emitSri(payload.integrity!)
     projected.set(key, sri === undefined ? undefined : parseSri(sri))
   }
   return projected.size === 0 ? undefined : projected
@@ -876,6 +911,9 @@ function projectedTargetResolutions(
   target: FormatId,
 ): ReadonlyMap<string, ResolutionCanonical | undefined> | undefined {
   if (target === 'yarn-classic') return yarnClassic.projectedCanonicalResolutions(graph)
+  if (isBunTextFormat(target)) return bunText.projectedCanonicalResolutions(
+    graph, adapterMutationLineageOf(graph)?.sourceFormat,
+  )
 
   // npm's absent `resolved` carrier is precisely the on-disk spelling of an
   // undetermined registry source. Its parser makes that implicit fact
