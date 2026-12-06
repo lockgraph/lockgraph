@@ -407,6 +407,8 @@ interface EdgeResolutionContext {
 interface EdgeResolutionState {
   dstId: string | undefined
   boundViaOverride: boolean
+  /** The resolution `to` that bound this edge, when the override rung did. */
+  overrideTo?: string
 }
 
 interface PatchDescriptorCandidate {
@@ -1823,7 +1825,7 @@ function resolveOverrideEdgeRung(
   }
   if (dstId === null) return null
   if (dstId === undefined) return state
-  return { dstId, boundViaOverride: true }
+  return { dstId, boundViaOverride: true, overrideTo: to }
 }
 
 function resolveSemverEdgeRung(
@@ -1981,6 +1983,7 @@ function addResolvedBerryEdge(
   context: EdgeResolutionContext,
   kind: EdgeKind,
   dstId: string,
+  overrideTo: string | undefined,
 ): void {
   // Preserve the dependency-block key as an alias when it differs from the
   // resolved target's package name.
@@ -1997,8 +2000,14 @@ function addResolvedBerryEdge(
   const range = !aliased && !structuralNpmAlias && context.normalizedRange.startsWith('npm:')
     ? context.normalizedRange.slice('npm:'.length)
     : context.normalizedRange
-  const attrs: { range: string; alias?: string } = { range }
+  const attrs: { range: string; alias?: string; overrideRange?: string } = { range }
   if (aliased) attrs.alias = context.depName
+  // A resolution-bound edge records its pin, as yarn-classic parse does. The
+  // lock spells only the redirected entry key, so once the graph handle changes
+  // (refurbish, mutate) this stamp is the sole carrier of the governance that
+  // lets a reparse of the emitted lock bind `@parcel/watcher@npm:^2.4.1` to an
+  // entry keyed `@parcel/watcher@npm:empty-npm-package@1.0.0`.
+  if (overrideTo !== undefined) attrs.overrideRange = overrideTo
   builder.addEdge(context.srcId, dstId, kind, attrs)
 
   if (
@@ -2164,7 +2173,7 @@ function addEdgesFromBlock(
     // to the same dst (e.g. a lockfile declaring both
     // `@scope/pkg` and an npm-aliased `@scope/pkg--variant`
     // against the same target).
-    addResolvedBerryEdge(builder, resolutionContext, kind, dstId)
+    addResolvedBerryEdge(builder, resolutionContext, kind, dstId, state.overrideTo)
   }
 }
 
