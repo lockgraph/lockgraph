@@ -51,7 +51,7 @@ const PROJECT_FILES = {
     name: 'pnpm-emitter-oracle',
     version: '1.0.0',
     private: true,
-    packageManager: 'pnpm@10.34.7',
+    packageManager: 'pnpm@10.34.9',
     dependencies: {
       courses: 'file:vendor/courses',
       docs: 'workspace:*',

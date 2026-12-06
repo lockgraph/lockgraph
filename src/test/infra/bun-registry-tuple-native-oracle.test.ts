@@ -14,10 +14,13 @@ const bytes = readFileSync(tarball)
 const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
 const sha1 = createHash('sha1').update(bytes).digest('hex')
 const manifest = { name: 'root', version: '1.0.0', dependencies: { ms: '2.1.3' } }
-const targets = [['bun', 'bun-text', '1.3.14'], ['pm-bun-v2', 'bun-text-v2', '1.4.3']] as const
+const targets = [['bun', 'bun-text', '1.3.14'], ['pm-bun-v2', 'bun-text-v2', '1.4.5']] as const
 // The artifact lane resolves the actual public exports after a fresh build.
+// The specifier is a `string`, not a literal, so `tsc` does not resolve the
+// package and the typecheck does not depend on a built `dist`.
+const publicPackage: string = 'lockgraph'
 const publicApi = process.env.LOCKGRAPH_B7_PUBLIC_ARTIFACT === '1'
-  ? await import('lockgraph') : undefined
+  ? await import(publicPackage) as typeof import('../../main/ts/index.ts') : undefined
 let registry: FrozenRegistryProcess
 
 beforeAll(async () => {

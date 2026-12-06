@@ -8,7 +8,7 @@ themselves are in [REGISTRIES.md](./REGISTRIES.md).
 ## Versions, dates and the runtime they need
 
 Last release of each major line, its date, and the Node range the package declares.
-Read 2026-10-21 from the npm registry; Deno from its GitHub releases.
+Read 2026-12-06 from the npm registry; Deno from its GitHub releases.
 
 | Manager | Major | Last release | Date | Node range |
 | --- | --- | --- | --- | --- |
@@ -16,31 +16,31 @@ Read 2026-10-21 from the npm registry; Deno from its GitHub releases.
 | npm | 7 | 7.24.2 | 2021-10-04 | `>=10` |
 | npm | 8 | 8.19.4 | 2023-02-14 | `^12.13.0 \|\| ^14.15.0 \|\| >=16.0.0` |
 | npm | 9 | 9.9.4 | 2024-12-09 | `^14.17.0 \|\| ^16.13.0 \|\| >=18.0.0` |
-| npm | 10 | 10.9.9 | 2026-07-29 | `^18.17.0 \|\| >=20.5.0` |
-| npm | 11 | 11.21.1 | 2026-10-15 | `^20.17.0 \|\| >=22.9.0` |
-| npm | 12 | 12.2.1 | 2026-10-15 | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
+| npm | 10 | 10.9.11 | 2026-11-18 | `^18.17.0 \|\| >=20.5.0` |
+| npm | 11 | 11.21.3 | 2026-11-18 | `^20.17.0 \|\| >=22.9.0` |
+| npm | 12 | 12.2.3 | 2026-11-18 | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
 | Yarn Classic | 1 | 1.22.22 | 2024-03-09 | `>=4.0.0` |
 | Yarn Berry | 2 | 2.4.3 | 2021-09-06 | `>=10.19.0` |
 | Yarn Berry | 3 | 3.8.7 | 2024-12-04 | `>=12 <14 \|\| 14.2 - 14.9 \|\| >14.10.0` |
-| Yarn Berry | 4 | 4.18.1 | 2026-09-24 | `>=18.12.0` |
+| Yarn Berry | 4 | 4.19.0 | 2026-11-21 | `>=18.12.0` |
 | pnpm | 6 | 6.35.1 | 2022-11-11 | `>=12.17` |
 | pnpm | 7 | 7.33.7 | 2024-02-15 | `>=14.6` |
 | pnpm | 8 | 8.15.9 | 2024-07-17 | `>=16.14` |
 | pnpm | 9 | 9.15.9 | 2025-03-10 | `>=18.12` |
-| pnpm | 10 | 10.34.7 | 2026-10-12 | `>=18.12` |
-| pnpm | 11 | 11.28.6 | 2026-10-15 | `>=22.13` |
-| pnpm | 12 | 12.14.0 | 2026-10-15 | `>=18.*` |
-| Bun | 1 | 1.4.3 | 2026-10-10 | — |
-| Deno | 2 | 2.9.7 | 2026-09-17 | — |
+| pnpm | 10 | 10.34.9 | 2026-10-25 | `>=18.12` |
+| pnpm | 11 | 11.29.0 | 2026-11-22 | `>=22.13` |
+| pnpm | 12 | 12.26.0 | 2026-12-02 | `>=18` |
+| Bun | 1 | 1.4.5 | 2026-11-19 | — |
+| Deno | 2 | 2.9.8 | 2026-10-21 | — |
 
 Every Node-hosted manager tightens its range with each major: npm 12 will not start
 on Node 20. Bun and Deno declare none, so the manager can never be too old for the
 runtime — it *is* the runtime. pnpm 12 has joined them: its package ships a native
-executable, so the `>=18.*` it still declares — looser than pnpm 11's — does not describe
+executable, so the `>=18` it still declares — looser than pnpm 11's — does not describe
 a runtime it needs.
 
-npm 11 and 12 ship on the same day: both last released on 2026-10-15, while npm 10
-last shipped on 2026-07-29. Each major is pinned to a slice of
+npm 10, 11 and 12 ship on the same day: all three last released on 2026-11-18.
+Each major is pinned to a slice of
 Node's supported lines, so npm carries three parallel lines because Node does.
 
 ## What each version reads and writes

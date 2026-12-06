@@ -50,7 +50,7 @@ export const fixtures = [
     ],
     tool: {
       alias: 'pm-npm-11',
-      version: '11.21.1',
+      version: '11.21.3',
       runtime: 'node22',
       bin: 'bin/npm-cli.js',
     },

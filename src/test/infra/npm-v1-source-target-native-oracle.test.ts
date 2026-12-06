@@ -11,7 +11,7 @@ import {
 const adapter: FrozenOracleAdapter = Object.freeze({
   family: 'npm',
   format: 'npm-1',
-  version: '11.21.1',
+  version: '11.21.3',
   alias: 'pm-npm-11',
   binName: 'npm',
   nativeLockfileVersion: 1,
