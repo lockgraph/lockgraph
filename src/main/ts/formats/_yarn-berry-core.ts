@@ -53,6 +53,7 @@ import { yarnBerryBuiltinCompatIdentityOfResolution } from '../recipe/yarn-berry
 import { ambiguousResolutionDiagnostic, emitDropped, emitIntegrityIncomplete, patchNormalizedDiagnostic, patchPreferredDiagnostic, recipePeerMetaIncomplete, resolutionPinUnresolvedDiagnostic, unknownResolutionDiagnostic } from '../recipe/diagnostics.ts'
 import { catalogResolve, distTagResolve, overrideTargetFor, patchPreferenceFor, semverResolve, type PatchSibling, type SemverCandidate } from '../recipe/descriptor-resolve.ts'
 import { readInstalledManifest, type InstalledManifestMeta } from '../complete/local-manifest.ts'
+import { berryWorkspaceName, recordRootManifestIdentity } from './_root-authority.ts'
 
 // === CONSTANTS ==============================================================
 
@@ -319,6 +320,7 @@ interface YarnBerryParsedNodeIdentity {
   readonly effectiveSource: string | undefined
   readonly id: string
   readonly patchResult: ReturnType<typeof extractPatchFingerprint>
+  readonly rootManifestIdentity?: Readonly<{ name?: string; version?: string }>
 }
 
 interface YarnBerryStringifyEntry {
@@ -405,6 +407,8 @@ interface EdgeResolutionContext {
 interface EdgeResolutionState {
   dstId: string | undefined
   boundViaOverride: boolean
+  /** The resolution `to` that bound this edge, when the override rung did. */
+  overrideTo?: string
 }
 
 interface PatchDescriptorCandidate {
@@ -1094,15 +1098,21 @@ function parseYarnBerryNodeIdentity(
   if (first === undefined) {
     throw new LockfileError({ code: 'PARSE_FAILED', message: `entry ${JSON.stringify(key)} has empty spec` })
   }
-  const version = asString(value['version'])
-  if (version === undefined) {
+  const nativeVersion = asString(value['version'])
+  if (nativeVersion === undefined) {
     throw new LockfileError({ code: 'PARSE_FAILED', message: `entry ${JSON.stringify(key)} missing 'version'` })
   }
 
   const resolution = asString(value['resolution'])
-  const authoritativeName = resolution === undefined
+  const nativeName = resolution === undefined
     ? first.name
     : nameFromResolutionLocator(resolution) ?? first.name
+  const workspaceSpec = workspaceSpecOfEntry(resolution, specs, first)
+  const isRoot = workspaceSpec !== undefined && workspacePathOf(workspaceSpec) === ''
+  const noVersion = isRoot && nativeVersion === '0.0.0-use.local'
+  const nameless = noVersion && nativeName === 'root-workspace-0b6124'
+  const authoritativeName = nameless ? '.' : nativeName
+  const version = noVersion ? '0.0.0' : nativeVersion
   const baseId = serializeNodeId(authoritativeName, version, [])
   const rawPatchResult = resolution === undefined
     ? undefined
@@ -1113,7 +1123,6 @@ function parseYarnBerryNodeIdentity(
     ? sentinelHashOfLocator(resolution)
     : undefined
   const effectivePatch = rawPatchResult?.patch ?? localLocatorPatch
-  const workspaceSpec = workspaceSpecOfEntry(resolution, specs, first)
   const canonicalResolution = resolution !== undefined && workspaceSpec === undefined
     ? parseResolutionRecipe(resolution, {
         sourceKind: 'yarn-berry-locator',
@@ -1139,6 +1148,10 @@ function parseYarnBerryNodeIdentity(
     effectiveSource,
     id,
     patchResult,
+    ...(isRoot ? { rootManifestIdentity: {
+      ...(nameless ? {} : { name: nativeName }),
+      ...(noVersion ? {} : { version: nativeVersion }),
+    } } : {}),
   }
 }
 
@@ -1163,6 +1176,7 @@ function addYarnBerryGraphNode(
   if (effectivePatch !== undefined) node.patch = effectivePatch
   if (effectiveSource !== undefined) node.source = effectiveSource
   if (workspaceSpec !== undefined) node.workspacePath = workspacePathOf(workspaceSpec)
+  if (identity.rootManifestIdentity !== undefined) recordRootManifestIdentity(node, identity.rootManifestIdentity)
   context.builder.addNode(node)
 }
 
@@ -1475,11 +1489,11 @@ function withSidecarPropagation(graph: Graph, sidecar: YarnBerryFamilySidecar): 
       // producing public operation preserves the context strict stringify
       // needs to resolve project-local patch files during its verification
       // reparse.
-      inheritMutationLineage(proxy, result.graph)
+      inheritMutationLineage(proxy, result.graph, result.applied)
       return result
     },
   }
-  inheritMutationLineage(graph, proxy)
+  inheritMutationLineage(graph, proxy, [])
   // Register the sidecar on the proxy instance too so that stringify works
   // when called with the proxy directly (not just with the underlying graph).
   sidecarByGraph.set(proxy, sidecar)
@@ -1811,7 +1825,7 @@ function resolveOverrideEdgeRung(
   }
   if (dstId === null) return null
   if (dstId === undefined) return state
-  return { dstId, boundViaOverride: true }
+  return { dstId, boundViaOverride: true, overrideTo: to }
 }
 
 function resolveSemverEdgeRung(
@@ -1969,6 +1983,7 @@ function addResolvedBerryEdge(
   context: EdgeResolutionContext,
   kind: EdgeKind,
   dstId: string,
+  overrideTo: string | undefined,
 ): void {
   // Preserve the dependency-block key as an alias when it differs from the
   // resolved target's package name.
@@ -1985,8 +2000,14 @@ function addResolvedBerryEdge(
   const range = !aliased && !structuralNpmAlias && context.normalizedRange.startsWith('npm:')
     ? context.normalizedRange.slice('npm:'.length)
     : context.normalizedRange
-  const attrs: { range: string; alias?: string } = { range }
+  const attrs: { range: string; alias?: string; overrideRange?: string } = { range }
   if (aliased) attrs.alias = context.depName
+  // A resolution-bound edge records its pin, as yarn-classic parse does. The
+  // lock spells only the redirected entry key, so once the graph handle changes
+  // (refurbish, mutate) this stamp is the sole carrier of the governance that
+  // lets a reparse of the emitted lock bind `@parcel/watcher@npm:^2.4.1` to an
+  // entry keyed `@parcel/watcher@npm:empty-npm-package@1.0.0`.
+  if (overrideTo !== undefined) attrs.overrideRange = overrideTo
   builder.addEdge(context.srcId, dstId, kind, attrs)
 
   if (
@@ -2152,7 +2173,7 @@ function addEdgesFromBlock(
     // to the same dst (e.g. a lockfile declaring both
     // `@scope/pkg` and an npm-aliased `@scope/pkg--variant`
     // against the same target).
-    addResolvedBerryEdge(builder, resolutionContext, kind, dstId)
+    addResolvedBerryEdge(builder, resolutionContext, kind, dstId, state.overrideTo)
   }
 }
 
@@ -2695,6 +2716,9 @@ function unresolvedDepRefsOfNode(
 }
 
 function entryKeyOfNode(graph: Graph, node: Node): string {
+  if (node.workspacePath === '' && berryWorkspaceName(graph, node) !== node.name) {
+    return `${berryWorkspaceName(graph, node)}@workspace:.`
+  }
   // B-EXACT — same-format round-trip: re-emit the VERBATIM source key descriptors
   // (captured at parse) so the key is byte-identical to what yarn wrote (an
   // ordinary range entry stays range-only; a genuine resolutions-pin keeps its
@@ -2857,7 +2881,9 @@ function entryOfNode(
     // native locator is represented by this fixed sentinel instead; preserving
     // a foreign root version makes `yarn install --immutable` rewrite the lock.
     version: node.workspacePath === undefined ? node.version : '0.0.0-use.local',
-    resolution: resolutionOfNode(node, payload?.resolution, payload?.nativeResolution, emitDiagnostic),
+    resolution: node.workspacePath === '' && berryWorkspaceName(graph, node) !== node.name
+      ? `${berryWorkspaceName(graph, node)}@workspace:.`
+      : resolutionOfNode(node, payload?.resolution, payload?.nativeResolution, emitDiagnostic),
   }
 
   // yarn-berry's on-disk format has a single `dependencies:` block per entry —

@@ -186,7 +186,7 @@ describe('recipe/patch — yarn-berry-v9 parse extracts canonical hash from patc
 
     const modified = await modify(parseFresh(), {
       kind: 'removeDependency',
-      parent: 'case-patch-yarn@0.0.0-use.local',
+      parent: 'case-patch-yarn@0.0.0',
       name: 'lodash',
     }, { target: 'yarn-berry-v9' })
     assertContext('modify', modified.graph)

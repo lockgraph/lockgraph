@@ -448,7 +448,7 @@ on-disk encoding lives in those format specs.
   [bun.com/docs/pm/lockfile, bun.com/blog/bun-lock-text-lockfile]
   This project models each generation as its own format id — `bun-text` for `1`,
   `bun-text-v2` for `2` — so a caller can ASK for one; both are pinned in the frozen
-  oracle (`bun` 1.3.14, `pm-bun-v2` 1.4.0). Released early v0 text locks fail closed.
+  oracle (`bun` 1.3.14, `pm-bun-v2` 1.4.5). Released early v0 text locks fail closed.
 - **`bun.lockb`** (binary, original; default **<1.2**) is a **detect-and-reject**
   input for this project — never parsed. Migrate with
   `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` then
@@ -468,6 +468,60 @@ on-disk encoding lives in those format specs.
   [bun.com/docs/install/lockfile] (This is bun's *own* importer — orthogonal to
   this project's converter, but worth noting: bun is itself a multi-format
   reader.)
+
+A nameless project gets a root `workspaces[""]` block with its dependencies and no
+`name` or `version`.
+
+> **Measured** · bun 1.3.14, 1.4.3 · 2026-10-24 · a project whose `package.json` has no
+> `name` or `version`; a fresh lock also writes `configVersion: 1`.
+
+`configVersion` selects install defaults. With `0` a workspace installs hoisted; with `1`
+it installs isolated, under `node_modules/.bun`, so a dependency declared only by a member
+is not visible from the root. A single package installs hoisted either way. An explicit
+`--linker` overrides the value. A lock without the field installs as `0`, and a plain
+install writes `configVersion: 0` into it; a fresh lock writes `1`. Frozen mode accepts
+all three spellings unchanged.
+
+When bun migrates another manager's lock, it writes `0` from npm and Yarn Classic and
+`1` from pnpm, which keeps each source's layout. It refuses a Yarn Berry lock and creates
+a fresh one with `1`.
+
+| Source lock | single package | workspace |
+| --- | --- | --- |
+| npm (package-lock v3) | `0`, hoisted | `0`, hoisted |
+| pnpm (v9) | `1`, hoisted | `1`, isolated |
+| Yarn Classic | `0`, hoisted | `0`, hoisted |
+| Yarn Berry (v10) | migration refused; fresh `1`, hoisted | migration refused; fresh `1`, isolated |
+
+> **Measured** · bun 1.3.14, 1.4.3 · 2026-10-26 · hermetic projects against a local
+> registry, a plain `bun install` with only the source lock and manifests present, scripts
+> disabled.
+
+The second slot of a package tuple is the package's tarball URL, or empty for the default
+registry. When bun migrates another manager's lock it writes:
+
+| Source | Recorded tarball URL | Slot (no registry config) | Slot (local default in `.npmrc` or `bunfig.toml`) |
+| --- | --- | --- | --- |
+| npm | `registry.npmjs.org` | empty | empty |
+| npm | `registry.yarnpkg.com`, custom | the recorded URL | the recorded URL |
+| Yarn Classic | `registry.npmjs.org`, `registry.yarnpkg.com` | empty | empty |
+| Yarn Classic | custom | the recorded URL, including its `#sha1` fragment | the same |
+| pnpm | any | empty | a URL built from the configured default; the recorded URL is ignored |
+
+Frozen mode accepts an empty slot, the migration's own spelling and the explicit recorded
+URL alike, and a plain install leaves each of them unchanged. An explicit custom URL is
+fetched from that host on a cold cache.
+
+> **Measured** · bun 1.3.14, 1.4.3 · 2026-10-28 · source locks written by npm 11.21.1,
+> pnpm 10.34.7 (with tarball URLs) and Yarn 1.22.22 against a hermetic registry. 72
+> migrations, plus 216 spelling controls with a frozen and a plain install each.
+
+lockgraph writes the same slot when it converts into bun-text, with one deliberate exception:
+a pnpm lock's recorded custom or `registry.yarnpkg.com` URL is kept explicit. Bun's own
+migration would discard it for whatever default is configured, and lockgraph has no target
+registry configuration to reproduce that choice. An explicit tuple URL in a bun lock is
+parsed as the package's resolution, so a package from a custom registry is identified by its
+source, as it is when parsed from npm or Yarn Classic.
 
 ### Integrity verification
 

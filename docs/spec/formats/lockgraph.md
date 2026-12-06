@@ -324,7 +324,7 @@ edge table addresses nodes by it.
 The four columns above are the **whole row** for the common registry node.
 Anything else rides **trailing optional slots**, each `key=value`, present
 **only when non-empty**, in this fixed order — **`ws=`, `patch=`, `src=`,
-`peer=`** (a slot is simply omitted when its source field is empty). `patch=` and
+`peer=`, `placeholder=`** (a slot is simply omitted when its source field is empty). `patch=` and
 `src=` are adjacent because both are **NodeId-identity** slots — they are the two
 TarballKey discriminators (`+patch=` / `+src=`) folded into the node's identity.
 
@@ -347,6 +347,7 @@ TarballKey discriminators (`+patch=` / `+src=`) folded into the node's identity.
 | `patch=<token>` | the node is yarn-patched | the `+patch=` fingerprint ([§2 of `_common.md`](./_common.md#2-patch-slot--tarballkey-sentinel)). Stored **explicitly** — the format does **not** look through a patch to its base; it stores the base node **and** the patch node as two distinct rows. |
 | `src=<16-hex>` | `Node.source` is set | the `+src=` source discriminator (the 16-hex digest that distinguishes non-registry siblings sharing `name@version`). Stored **verbatim**, **NOT re-derived**: present exactly when `Node.source` is set, absent otherwise. Like `patch=`, it is folded into the re-derived NodeId. See [§ The `+src=` slot is stored, not re-derived](#the-src-slot-is-stored-not-re-derived). |
 | `peer=<ctx>` | the node is peer-virtualised | the `peerContext` (the NodeId-list block, [§4.2 of `_common.md`](./_common.md#4-reserved-vocabulary)), e.g. `peer=(react@17.0.2)`. Drives the re-derivation of this instance's NodeId. |
+| `placeholder=version` | the **root** row's `0.0.0` stands for a version its source lock never recorded | A yarn-berry root workspace is written `version: 0.0.0-use.local` whatever its manifest says; the graph keys it by the neutral `0.0.0`, which by itself reads as a real manifest version 0.0.0. The slot keeps the two apart, so a target that writes the project version (npm's `packages[""].version`) still omits it after a lockgraph round trip. Only `version` is a valid value (a nameless root is already spelled `.`), and only a root row (`ws=` with an empty path) may carry it; anything else is `PARSE_FAILED`. Not part of identity. A reader that predates the slot ignores it and loses only this fact. |
 
 > **Why `integrity` stays on the node, not in `F`.** The N row is the identity
 > row, and `integrity` is deliberately kept here rather than moved to the

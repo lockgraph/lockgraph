@@ -112,6 +112,29 @@ root `package.json` (the converter's `manifests` input). The lockfile mechanics
 are specified in [yarn-classic Capabilities](../formats/yarn-classic.md) and the
 [descriptor→node ladder](../formats/_common.md#5-descriptornode-resolution-yarn-family-parse).
 
+A berry pin to a **different package** (`npm:<other>@<version>`) keeps the
+original name in the entry key and moves only the resolution. Measured with
+yarn 4.18.1 for `"resolutions": { "@parcel/watcher": "npm:empty-npm-package@1.0.0" }`
+under `sass-embedded@^1`:
+
+```yaml
+"@parcel/watcher@npm:empty-npm-package@1.0.0":
+  version: 1.0.0
+  resolution: "empty-npm-package@npm:1.0.0"
+
+"sass@npm:1.108.2":
+  dependencies:
+    "@parcel/watcher": "npm:^2.4.1"
+  dependenciesMeta:
+    "@parcel/watcher":
+      optional: true
+```
+
+The consumer's declared descriptor (`@parcel/watcher@npm:^2.4.1`) has no entry,
+and no other lock field names `@parcel/watcher` as the resolved package. Only the
+`resolutions` declaration joins the two, so a reader without it cannot bind the
+dependency at all. `yarn install --immutable` accepts this lock unchanged.
+
 Berry additionally exposes
 **`packageExtensions`** in `.yarnrc.yml` to *add* missing
 dependencies/peerDependencies to third-party manifests without forking them
@@ -759,6 +782,12 @@ their smallest descriptor.
 > call-bind@^1.0.5:` in that order. A lock with an unsorted key such as
 > `"@babel/core@^7.12.10", "@babel/core@^7.11.6"` survives a plain install
 > unchanged while it is in sync.
+
+Berry writes a nameless root workspace as `root-workspace-0b6124@workspace:.`, with
+version `0.0.0-use.local` and the same locator as its resolution.
+
+> **Measured** · Yarn 4.18.1 · 2026-10-24 · a project whose `package.json` has no
+> `name` or `version`.
 
 ### 6.2 Registry
 

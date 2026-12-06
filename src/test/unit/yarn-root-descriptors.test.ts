@@ -505,7 +505,7 @@ debug@^3:
     const graph = parse(lock, 'yarn-berry-v8')
     const modified = await modify(graph, {
       kind: 'replaceRange',
-      parent: 'app@0.0.0-use.local',
+      parent: 'app@0.0.0',
       name: 'debug',
       from: '^1',
       to: '^2',

@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Graph, TarballPayload } from '../../main/ts/graph.ts'
 import { rawConditionsScalarOfNode } from '../../main/ts/formats/_yarn-berry-core.ts'
 import { integrityEquivalent } from '../../main/ts/recipe/integrity.ts'
-import type { PreservedFeature } from './_matrix.ts'
+import type { ConversionContract, PreservedFeature } from './_matrix.ts'
+import { rootPlaceholderProjection } from './_root-placeholders.ts'
 
 function stripVolatile(payload: TarballPayload | undefined): TarballPayload | undefined {
   if (payload === undefined) return undefined
@@ -90,21 +91,25 @@ export function graphSubset(
   needle: Graph,
   haystack: Graph,
   features: readonly PreservedFeature[],
+  rootIdentity?: ConversionContract['rootIdentity'],
 ): boolean {
+  const rootProjection = rootPlaceholderProjection(needle, haystack, rootIdentity)
+  if (!rootProjection.valid) return false
+  const targetId = (id: string): string => rootProjection.ids.get(id) ?? id
   const haystackTarballs = new Map(Array.from(haystack.tarballs()))
 
   for (const feature of features) {
     switch (feature) {
       case 'nodes':
         for (const node of needle.nodes()) {
-          if (haystack.getNode(node.id) === undefined) return false
+          if (haystack.getNode(targetId(node.id)) === undefined) return false
         }
         break
       case 'edges':
         for (const node of needle.nodes()) {
           for (const edge of needle.out(node.id)) {
-            const found = haystack.out(edge.src).some(candidate =>
-              candidate.dst === edge.dst && candidate.kind === edge.kind,
+            const found = haystack.out(targetId(edge.src)).some(candidate =>
+              candidate.dst === targetId(edge.dst) && candidate.kind === edge.kind,
             )
             if (!found) return false
           }
@@ -113,8 +118,8 @@ export function graphSubset(
       case 'edge-kinds':
         for (const node of needle.nodes()) {
           for (const edge of needle.out(node.id)) {
-            const found = haystack.out(edge.src).some(candidate =>
-              candidate.dst === edge.dst && candidate.kind === edge.kind,
+            const found = haystack.out(targetId(edge.src)).some(candidate =>
+              candidate.dst === targetId(edge.dst) && candidate.kind === edge.kind,
             )
             if (!found) return false
           }
@@ -130,7 +135,7 @@ export function graphSubset(
         for (const node of needle.nodes()) {
           const actual = needle.tarballOf(node.id)?.integrity
           if (actual === undefined) continue
-          const found = haystack.tarballOf(node.id)?.integrity
+          const found = haystack.tarballOf(targetId(node.id))?.integrity
           if (found === undefined || !integrityEquivalent(actual, found)) return false
         }
         break
@@ -145,8 +150,8 @@ export function graphSubset(
           const needleHasNative = needle.tarballOf(node.id)?.nativeResolution !== undefined
           const needleCanonical = needle.tarballOf(node.id)?.resolution
           if (!needleHasNative && needleCanonical === undefined) continue
-          const haystackHasNative = haystack.tarballOf(node.id)?.nativeResolution !== undefined
-          const haystackCanonical = haystack.tarballOf(node.id)?.resolution
+          const haystackHasNative = haystack.tarballOf(targetId(node.id))?.nativeResolution !== undefined
+          const haystackCanonical = haystack.tarballOf(targetId(node.id))?.resolution
           if (!haystackHasNative && haystackCanonical === undefined) return false
           if (needleCanonical !== undefined && haystackCanonical !== undefined
             && needleCanonical.type !== haystackCanonical.type) {
@@ -167,19 +172,19 @@ export function graphSubset(
         break
       case 'workspace-membership':
         for (const node of needle.nodes()) {
-          if (node.workspacePath !== undefined && haystack.getNode(node.id)?.workspacePath !== node.workspacePath) {
+          if (node.workspacePath !== undefined && haystack.getNode(targetId(node.id))?.workspacePath !== node.workspacePath) {
             return false
           }
         }
         break
       case 'patch-slots':
         for (const node of needle.nodes()) {
-          if (node.patch !== undefined && haystack.getNode(node.id)?.patch !== node.patch) return false
+          if (node.patch !== undefined && haystack.getNode(targetId(node.id))?.patch !== node.patch) return false
         }
         break
       case 'peer-virt':
         for (const node of needle.nodes()) {
-          if (node.peerContext.length > 0 && !isDeepStrictEqual(haystack.getNode(node.id)?.peerContext ?? [], node.peerContext)) {
+          if (node.peerContext.length > 0 && !isDeepStrictEqual(haystack.getNode(targetId(node.id))?.peerContext ?? [], node.peerContext)) {
             return false
           }
         }
@@ -187,7 +192,7 @@ export function graphSubset(
       case 'conditions':
         for (const node of needle.nodes()) {
           const actual = rawConditionsScalarOfNode(needle, node.id)
-          if (actual !== undefined && !isDeepStrictEqual(rawConditionsScalarOfNode(haystack, node.id), actual)) {
+          if (actual !== undefined && !isDeepStrictEqual(rawConditionsScalarOfNode(haystack, targetId(node.id)), actual)) {
             return false
           }
         }

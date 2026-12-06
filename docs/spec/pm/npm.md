@@ -512,9 +512,9 @@ re-documented here**. The npm-CLI↔version interaction only:
 | **3** | npm **9+** (default) | `packages` only — **drops** the legacy mirror | npm **7+** (npm 5/6 **cannot** read v3) |
 | **4** | npm **12+** (feature-triggered) | v3 packages-only layout plus native patch and manifest-extension evidence | npm **12+** |
 
-> Verified current through **npm 12** (`12.1.0`, 2026-09): ordinary projects
-> follow the `npm 9+` row (`lockfileVersion: 3`; npm 10.9.9 and 11.20.0 emit
-> byte-identical to npm 12.1.0). Native `npm patch`, `packageExtensions`, or `.npm-extension` state
+> Verified current through **npm 12** (`12.2.3`, 2026-12): ordinary projects
+> follow the `npm 9+` row (`lockfileVersion: 3`; npm 10.9.11 and 11.21.3 emit
+> byte-identical to npm 12.2.3). Native `npm patch`, `packageExtensions`, or `.npm-extension` state
 > activates v4.
 > The one field change within the v3 era is **`license`, added per-entry at npm 10**
 > (npm 9 omits it). npm 12's breaking changes are install-time (Axis 5), not
@@ -547,6 +547,14 @@ Key interactions worth stating once:
 
   > **Measured** · npm 11.20.0 · 2026-09-28 · `@babel/parser@7.29.9`,
   > `npm install --package-lock-only` then `npm ci` on each variant.
+
+- **A nameless project.** When `package.json` has no `name`, npm 8 and later write the
+  project directory's name as the lock's top-level `name`, write no top-level `version`,
+  and give `packages[""]` neither field. npm 6 writes neither field, even when the
+  directory is known.
+
+  > **Measured** · npm 6.14.18, 8.19.4, 11.21.1, 12.2.1 · 2026-10-24 · a project in a
+  > directory named `project` whose `package.json` has no `name` or `version`.
 
 ### Integrity verification
 

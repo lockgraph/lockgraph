@@ -91,7 +91,7 @@ workspace and override material from the project, controlled by `cwd` and
 |---|---|---|---|---|
 | `input` | `string` | yes | | Lockfile text. |
 | `format` | `FormatId` | no | detected | Source format. |
-| `options.cwd` | `string` | no | `process.cwd()` | Discovery start for workspace and policy material, and for the registry the project's own configuration declares. |
+| `options.cwd` | `string` | no | `process.cwd()` | Discovery start for workspace and policy material, and for the registry the project's own configuration declares. When passed explicitly, it also locates the root `package.json`, whose name and version a target that records them (npm) needs; a nameless manifest yields the directory name, as npm does. |
 | `options.registry` | `string` | no | | The registry a lock does not record. Absolute `http(s)`, no query, fragment or credentials. |
 | `options.manifests` | `Record<string, object>` | no | | The project's `package.json` objects, keyed by workspace path. Requires `format`. |
 | `options.sources.policy` | `PmConfigEvidence` | no | discovered | Package-manager configuration evidence. |
@@ -202,7 +202,10 @@ Plus [common options](#common-options).
 import { readFile } from 'node:fs/promises'
 import { convert } from 'lockgraph'
 
-await convert(await readFile('pnpm-lock.yaml', 'utf8'), { target: 'npm-3' })
+await convert(await readFile('pnpm-lock.yaml', 'utf8'), {
+  target: 'npm-3',
+  cwd: process.cwd(),
+})
 
 await convert(await readFile('yarn.lock', 'utf8'), {
   target: 'yarn-berry-v10',
@@ -462,6 +465,15 @@ optionally retires what it stranded.
 | `options.budget` | `CompletionBudget` | no | | Bounds resolution work. |
 
 Plus [common options](#common-options).
+
+A dependency that `complete` wires reuses an existing version only when that version
+satisfies its range. One exception follows from how Yarn locks are keyed: a yarn-classic
+or yarn-berry lock holds exactly one resolution per descriptor, so a dependency declared
+with a descriptor identical to an existing entry key takes that entry's resolution, even
+outside its range. That happens after a forced `'replaceVersion'` or with the input's own
+out-of-range key. It is reported as a `COMPLETION_DESCRIPTOR_RESOLUTION_SHARED` warning
+naming the consumer, the descriptor and the version, because a plain install may resolve
+that descriptor again unless an override declares it.
 
 **Returns** `CompleteResult` — `{ graph, added: NodeId[], wired: EdgeTriple[], removed: NodeId[], diagnostics }`.
 

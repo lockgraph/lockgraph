@@ -31,6 +31,7 @@ import {
   attachParsedMutationLineage,
 } from './mutation-lineage.ts'
 import { getFlatSidecar } from '../formats/_npm-core.ts'
+import { npmTopLevelRootName, rootManifestIdentity } from '../formats/_root-authority.ts'
 import { npm4ManifestExtensionFeatureOf } from '../formats/npm-4.ts'
 import {
   getPnpmOverridesCanonical,
@@ -39,6 +40,7 @@ import {
 import { composeConditionsFromPayload } from '../formats/_yarn-berry-core.ts'
 import { denoDeclarationRangeProjections } from '../formats/_deno-core.ts'
 import { resolveRegistry, type RegistryConfigDialect } from '../registry/config.ts'
+import { discoverRootManifest } from '../convert/input.ts'
 import * as bunText from '../formats/bun-text.ts'
 import * as pnpmV5 from '../formats/pnpm-v5.ts'
 import * as yarnClassic from '../formats/yarn-classic.ts'
@@ -65,6 +67,7 @@ import { governingOverrideFor } from '../recipe/descriptor-resolve.ts'
 import {
   emitBerryChecksum,
   emitSri,
+  emitSriForRegistry,
   parseBerryChecksum,
   parseSri,
   type Integrity,
@@ -92,7 +95,10 @@ import {
 
 // === PROJECTION-AWARE STRINGIFY =============================================
 
-export type StringifyDispatchOptions = StringifyDispatchContext
+export type StringifyDispatchOptions = StringifyDispatchContext & {
+  /** Evidenced producer of the parsed source, not the requested target. */
+  readonly sourceVersion?: string
+}
 
 function observedPolicyCarrier(
   format: FormatId,
@@ -191,6 +197,7 @@ export function stringifyProjected(
   }
   const output = stringifyFormat(format, graph, {
     ...options,
+    sourceFormat: lineage?.sourceFormat,
     onDiagnostic: diagnostic => emittedDiagnostics.push(diagnostic),
   })
   const preflight = projectionPreflightLosses(graph, {
@@ -206,6 +213,8 @@ export function stringifyProjected(
     options.overrides,
     options.pnpmWorkspaceNames,
     options.targetVersion,
+    options.cacheKey,
+    options.sourceVersion,
   )
   if (blockingProjectionLosses(losses).length === 0 && probeDiagnostics.length > 0) {
     const classified = projectionDiagnosticLosses(probeDiagnostics, format)
@@ -221,7 +230,10 @@ export function stringifyProjected(
     ...preflight.map(item => item.diagnostic),
     ...probeDiagnostics,
     ...losses.map(projectionWarning),
-  ])
+  ].map(diagnostic => options.strict === false
+    && diagnostic.code === 'COMPLETENESS_TARGET_COMPATIBILITY_OVERLAY_REQUIRED'
+    ? { ...diagnostic, severity: 'warning' as const }
+    : diagnostic))
   for (const diagnostic of diagnostics) options.onDiagnostic?.(diagnostic)
   return Object.freeze({ output, diagnostics, losses })
 }
@@ -347,6 +359,11 @@ function parseResolved(
   options: ParseOptions = {},
 ): Graph {
   const format = requireFormat(requested, 'parse', input)
+  const root = options.cwd ?? options.workspaceRoot
+  if (root !== undefined && options.manifests === undefined && options.discoverRootManifest !== false) {
+    const manifest = discoverRootManifest(root, format)
+    if (manifest !== undefined) options = { ...options, manifests: { '': manifest } }
+  }
   if (options.sources?.policy !== undefined && options.overrides !== undefined) {
     throw new LockfileError({
       code: 'INVALID_INPUT',
@@ -410,6 +427,7 @@ function parseResolved(
     options.cwd ?? options.workspaceRoot,
     hasFormatAdapterState(format, graph),
     formatAdapterStateSubjects(format, graph),
+    toTarballKey,
   )
   return graph
 }
@@ -659,40 +677,55 @@ export interface TargetProjection {
   readonly metadataDrops?: ReadonlyMap<string, ReadonlySet<PackageMetadataField>>
   readonly peerDependencies?: ReadonlyMap<string, Readonly<Record<string, string>>>
   readonly edgeRanges?: ReadonlyMap<string, string>
-  /** Berry renames the workspace root to `<name>@0.0.0-use.local`. */
+  /** Berry's native no-version root reparses to the canonical neutral version. */
   readonly nativeBerryWorkspaceRoot?: boolean
+  /** Native root spelling without changing the graph's internal importer identity. */
+  readonly nativeRootFormat?: FormatId
   /** Berry-zip and canonical targets carry a `<cacheKey>/` checksum prefix. */
   readonly berryChecksumCacheKey?: boolean
 }
 
 /**
- * Berry renames a workspace root to `<name>@0.0.0-use.local`. Nodes, edges and
- * the root list all have to agree about that rename, so it is computed once and
- * consulted rather than recomputed per section.
+ * Preserve evidenced manifest/directory projections at native boundaries.
+ * Canonical nameless roots no longer use format-specific identity aliases.
  */
-type RootIdProjection = ReadonlyMap<string, string>
+type RootIdProjection = ReadonlyMap<string, {
+  id: string; name: string; version: string; source?: string; tarballKey?: string
+}>
 
-function berryRootIds(graph: Graph, enabled: boolean): RootIdProjection {
-  const ids = new Map<string, string>()
-  if (!enabled) return ids
+function nativeRootIds(graph: Graph, enabled: boolean, format?: FormatId): RootIdProjection {
+  const ids = new Map<string, { id: string; name: string; version: string; source?: string; tarballKey?: string }>()
+  if (!enabled && format === undefined) return ids
   for (const node of graph.nodes()) {
-    if (node.workspacePath === '') ids.set(node.id, `${node.name}@0.0.0-use.local`)
+    if (node.workspacePath !== '') continue
+    const identity = rootManifestIdentity(graph, node)
+    const bun = format !== undefined && isBunTextFormat(format)
+    const name = enabled || bun || format === 'npm-1'
+      ? identity.name ?? '.' : npmTopLevelRootName(graph, node) ?? '.'
+    const version = enabled ? '0.0.0'
+      : format !== undefined && isBunTextFormat(format) ? '0.0.0' : identity.version ?? '0.0.0'
+    ids.set(node.id, { id: `${name}@${version}`, name, version,
+      ...(node.source === undefined ? {} : { source: node.source }),
+    })
   }
   return ids
 }
 
-const rootIdOf = (ids: RootIdProjection, id: string): string => ids.get(id) ?? id
+const rootIdOf = (ids: RootIdProjection, id: string): string => ids.get(id)?.id ?? id
 
 function snapshotNodes(graph: Graph, rootIds: RootIdProjection): readonly unknown[] {
-  return sortByStableJson([...graph.nodes()].map(node => stableValue({
-    id: rootIdOf(rootIds, node.id),
-    name: node.name,
-    version: rootIds.has(node.id) ? '0.0.0-use.local' : node.version,
-    peerContext: node.peerContext,
-    ...(node.patch === undefined ? {} : { patch: node.patch }),
-    ...(node.source === undefined ? {} : { source: node.source }),
-    ...(node.workspacePath === undefined ? {} : { workspacePath: node.workspacePath }),
-  })))
+  return sortByStableJson([...graph.nodes()].map(node => {
+    const source = rootIds.has(node.id) ? rootIds.get(node.id)!.source : node.source
+    return stableValue({
+      id: rootIdOf(rootIds, node.id),
+      name: rootIds.get(node.id)?.name ?? node.name,
+      version: rootIds.get(node.id)?.version ?? node.version,
+      peerContext: node.peerContext,
+      ...(node.patch === undefined ? {} : { patch: node.patch }),
+      ...(source === undefined ? {} : { source }),
+      ...(node.workspacePath === undefined ? {} : { workspacePath: node.workspacePath }),
+    })
+  }))
 }
 
 function snapshotEdges(
@@ -748,7 +781,12 @@ function snapshotEdges(
     }))
 }
 
-function snapshotTarballs(graph: Graph, projection: TargetProjection): readonly unknown[] {
+function snapshotTarballs(graph: Graph, projection: TargetProjection, nodeIds: RootIdProjection): readonly unknown[] {
+  const keys = new Map<string, string>()
+  for (const node of graph.nodes()) {
+    const targetKey = nodeIds.get(node.id)?.tarballKey
+    if (targetKey !== undefined) keys.set(toTarballKey(node), targetKey)
+  }
   return [...graph.tarballs()].flatMap(([key, payload]) => {
     const resolution = projection.resolutions?.has(key)
       ? projection.resolutions.get(key)
@@ -788,7 +826,7 @@ function snapshotTarballs(graph: Graph, projection: TargetProjection): readonly 
     // field (a completed node carrying only `engines`) projects to `{}`; the target
     // reparse emits no tarball entry for such a node, so omit it for a symmetric
     // snapshot — an empty payload carries no canonical fact (CASE-A).
-    return Object.keys(projected).length === 0 ? [] : [[key, stableValue(projected)] as const]
+    return Object.keys(projected).length === 0 ? [] : [[keys.get(key) ?? key, stableValue(projected)] as const]
   })
     .sort(([left], [right]) => left.localeCompare(right))
 }
@@ -804,12 +842,12 @@ export function canonicalGraphSnapshot(
   contract: ConversionContract,
   projection: TargetProjection = {},
 ): string {
-  const rootIds = berryRootIds(graph, projection.nativeBerryWorkspaceRoot ?? false)
+  const rootIds = nativeRootIds(graph, projection.nativeBerryWorkspaceRoot ?? false, projection.nativeRootFormat)
   return JSON.stringify({
     nodes: snapshotNodes(graph, rootIds),
     edges: snapshotEdges(graph, rootIds, projection, contract),
     roots: [...graph.roots()].map(id => rootIdOf(rootIds, id)).sort(),
-    tarballs: snapshotTarballs(graph, projection),
+    tarballs: snapshotTarballs(graph, projection, rootIds),
   })
 }
 
@@ -828,15 +866,17 @@ function projectedTargetIntegrities(
 
   const projected = new Map<string, Integrity | undefined>()
   for (const [key, payload] of graph.tarballs()) {
-    if (payload.integrity === undefined) continue
+    if (payload.integrity === undefined && !isBunTextFormat(target)) continue
     if (family === 'berry-zip') {
-      const checksum = emitBerryChecksum(payload.integrity)
+      const checksum = emitBerryChecksum(payload.integrity!)
       projected.set(key, checksum === undefined
         ? undefined
         : parseBerryChecksum(checksum).integrity)
       continue
     }
-    const sri = emitSri(payload.integrity)
+    const sri = isBunTextFormat(target)
+      ? emitSriForRegistry(payload.integrity, payload.nativeResolution)
+      : emitSri(payload.integrity!)
     projected.set(key, sri === undefined ? undefined : parseSri(sri))
   }
   return projected.size === 0 ? undefined : projected
@@ -851,6 +891,9 @@ function projectedTargetResolutions(
   target: FormatId,
 ): ReadonlyMap<string, ResolutionCanonical | undefined> | undefined {
   if (target === 'yarn-classic') return yarnClassic.projectedCanonicalResolutions(graph)
+  if (isBunTextFormat(target)) return bunText.projectedCanonicalResolutions(
+    graph, adapterMutationLineageOf(graph)?.sourceFormat,
+  )
 
   // npm's absent `resolved` carrier is precisely the on-disk spelling of an
   // undetermined registry source. Its parser makes that implicit fact
@@ -978,6 +1021,7 @@ export function canonicalProjectionGraphSnapshot(
     peerDependencies: projectedPeerDependencies,
     edgeRanges: projectedEdgeRanges,
     nativeBerryWorkspaceRoot: target.startsWith('yarn-berry-'),
+    ...(target.startsWith('npm-') || isBunTextFormat(target) ? { nativeRootFormat: target } : {}),
     berryChecksumCacheKey: targetProfile.capabilities.integrity === 'berry-zip'
       || targetProfile.capabilities.integrity === 'canonical',
   })
@@ -1063,6 +1107,8 @@ function projectionOutputDiagnostics(
   overrides?: readonly OverrideConstraint[],
   workspaceNames?: ReadonlyMap<string, string>,
   targetVersion?: string,
+  targetCacheKey?: string,
+  sourceVersion?: string,
 ): readonly Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   if (!checkFormat(target, output)) {
@@ -1081,6 +1127,7 @@ function projectionOutputDiagnostics(
       ? classicManifestsOfGraph(graph)
       : undefined
     reparsed = parse(target, output, {
+      discoverRootManifest: false,
       ...(reparseOverrides.length === 0 ? {} : { overrides: reparseOverrides }),
       ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
       ...(manifests === undefined ? {} : { manifests }),
@@ -1097,7 +1144,8 @@ function projectionOutputDiagnostics(
   const overlayGaps = yarnBerryPluginCompatGapDiagnostics(graph, {
     format: target,
     ...(targetVersion === undefined ? {} : { managerVersion: targetVersion }),
-  })
+    ...(targetCacheKey === undefined ? {} : { cacheKey: targetCacheKey }),
+  }, sourceVersion)
   diagnostics.push(...overlayGaps)
   const sourceSnapshot = canonicalProjectionGraphSnapshot(
     graph, target, 'project', comparisonOverrides, workspaceNames)

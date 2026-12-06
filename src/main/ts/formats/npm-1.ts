@@ -61,7 +61,7 @@ import {
   type NpmSidecar,
 } from './_npm-flat-types.ts'
 import { optimizeUnreachable } from './_optimize.ts'
-import { locateAuthoritativeRootNode } from './_root-authority.ts'
+import { locateAuthoritativeRootNode, rootManifestIdentity } from './_root-authority.ts'
 import { derivePeerCandidates, pruneSidecar } from './_npm-core.ts'
 import {
   captureUnknownTopLevel,
@@ -166,8 +166,8 @@ interface Npm1StringifyContext {
   readonly warnedWorkspaces: Set<string>
   readonly emittableIds: Set<string>
   readonly rootNode: Node | undefined
-  readonly rootName: string
-  readonly rootVersion: string
+  readonly rootName: string | undefined
+  readonly rootVersion: string | undefined
 }
 
 // Reconstruct the nested-tree shape for emit. Strategy (mining legacy
@@ -320,7 +320,7 @@ function assertNpm1Shape(lf: Npm1Lockfile): void {
 
 function createNpm1ParseContext(lf: Npm1Lockfile, options: Npm1ParseOptions): Npm1ParseContext {
   const builder = newBuilder()
-  const rootName = lf.name ?? ''
+  const rootName = lf.name || '.'
   const rootVersion = lf.version ?? '0.0.0'
   const rootId = `${rootName}@${rootVersion}`
   builder.addNode({
@@ -777,6 +777,16 @@ function createNpm1StringifyContext(
 ): Npm1StringifyContext {
   const sidecar = sidecarByGraph.get(graph)
   const rootNode = locateAuthoritativeRootNode(graph, sidecar)
+  // npm 6 omits name/version for nameless projects (unlike npm flat's
+  // directory-derived top-level name). Preserve source-native replay state;
+  // only cross-format projection must discard the internal importer sentinel.
+  const projected = sidecar === undefined && rootNode !== undefined
+    ? rootManifestIdentity(graph, rootNode)
+    : undefined
+  // Replay writes back exactly the root fields the source recorded: an absent
+  // `name` or `version` stays absent rather than taking the canonical `.` or
+  // `0.0.0` placeholder of the root node.
+  const recorded = sidecar?.rootMeta
   return {
     graph,
     sidecar,
@@ -787,8 +797,10 @@ function createNpm1StringifyContext(
     warnedWorkspaces: new Set<string>(),
     emittableIds: new Set<string>(),
     rootNode,
-    rootName: sidecar?.rootMeta?.name ?? rootNode?.name ?? '',
-    rootVersion: sidecar?.rootMeta?.version ?? rootNode?.version ?? '0.0.0',
+    rootName: recorded !== undefined ? recorded.name
+      : projected === undefined ? rootNode?.name ?? '' : projected.name,
+    rootVersion: recorded !== undefined ? recorded.version
+      : projected === undefined ? rootNode?.version ?? '0.0.0' : projected.version,
   }
 }
 
@@ -852,8 +864,8 @@ function buildNpm1Output(context: Npm1StringifyContext): Record<string, unknown>
     context.emittableIds,
   )
   const out: Record<string, unknown> = {
-    name: context.rootName,
-    version: context.rootVersion,
+    ...(context.rootName === undefined ? {} : { name: context.rootName }),
+    ...(context.rootVersion === undefined ? {} : { version: context.rootVersion }),
     lockfileVersion: 1,
     requires: context.sidecar?.rootMeta?.requires ?? true,
   }

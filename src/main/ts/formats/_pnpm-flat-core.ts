@@ -68,6 +68,7 @@ import { parseSri, emitSriForRegistry, isEmptyIntegrity } from '../recipe/integr
 import {
   parse as parseResolutionRecipe,
   registryTarballUrl,
+  sourceDiscriminatorOf,
   stringifyForPnpm,
   stripRegistrySha1Fragment,
   type ResolutionCanonical,
@@ -252,6 +253,12 @@ export interface PnpmNodeSidecar {
    * pnpm-only labelled patch markers and canonicalises peer-suffix order, so
    * the native key is the same-PM round-trip source of truth. */
   snapshotKey?: string
+  /** A URL depPath is not the package's positive manifest version. */
+  packageKey?: string
+  nativeVersion?: string
+  nativeName?: string
+  prepare?: boolean
+  gitHosted?: boolean
   /** Verbatim resolved dependency slot values keyed
    * `${kind}\0${targetNodeId}\0${aliasSlot}`. */
   resolvedDependencies?: Map<string, string>
@@ -585,7 +592,7 @@ export function optimizeFamily(
     seeds: Array.from(seeds),
     compare: cmpStr,
     edgeSeparator: ' ',
-    tarballInputs: node => ({ name: node.name, version: node.version, patch: node.patch }),
+    tarballInputs: node => ({ name: node.name, version: node.version, patch: node.patch, source: node.source }),
     skipMissingTarballs: true,
   })
 
@@ -608,6 +615,7 @@ interface PnpmParseContext {
   readonly sidecar: PnpmSidecar
   readonly patchDirectives: PatchDirective[]
   readonly packagesMap: Record<string, any>
+  readonly sources: ReadonlyMap<string, PnpmRecordedSourceIdentity>
   readonly effectiveImporters: Record<string, unknown>
   readonly importerPaths: string[]
   readonly seenIds: Set<string>
@@ -641,6 +649,7 @@ function createPnpmParseContext(
   }
 
   const sidecar = capturePnpmParseSidecar(yaml, shape)
+  const packagesMap = isPlainObject(yaml.packages) ? yaml.packages : {}
   return {
     options,
     shape,
@@ -649,7 +658,8 @@ function createPnpmParseContext(
     diagnostics: [],
     sidecar,
     patchDirectives: parseOverridePatches(sidecar.overrides, options.workspaceRoot),
-    packagesMap: isPlainObject(yaml.packages) ? yaml.packages : {},
+    packagesMap,
+    sources: indexPnpmSources(packagesMap, key => parsePnpmEntryKey(stripPackagesKeyPrefix(key, shape.packagesKeyShape), packagesMap[key])),
     effectiveImporters: {},
     importerPaths: [],
     seenIds: new Set<string>(),
@@ -788,7 +798,9 @@ function addPnpmSnapshotPackageNodes(context: PnpmParseContext): void {
   } = context
   const snapshotsMap = isPlainObject(yaml.snapshots) ? yaml.snapshots : {}
   for (const snapshotKey of Object.keys(snapshotsMap)) {
-    const parsed = parsePackagesOrSnapshotKey(snapshotKey)
+    const bareKey = stripPeerContextFromNodeId(snapshotKey)
+    const pkgEntry = packagesMap[bareKey]
+    const parsed = parsePnpmEntryKey(snapshotKey, pkgEntry)
     if (parsed === undefined) {
       // The key IS the subject — no NodeId exists for an entry we cannot parse,
       // and without it the warning names nothing the reader can act on.
@@ -800,9 +812,8 @@ function addPnpmSnapshotPackageNodes(context: PnpmParseContext): void {
       })
       continue
     }
-    const { name, version, peers, opaquePeers } = parsed
-    const bareKey = `${name}@${version}`
-    const pkgEntry = packagesMap[bareKey]
+    const { name, version: nativeVersion, peers, opaquePeers } = parsed
+    const version = pnpmPackageVersionOf(pkgEntry, nativeVersion)
     const snapEntry = snapshotsMap[snapshotKey]
     const recoveredPeers = recoverHashedWorkspacePeers(
       snapshotKey,
@@ -812,8 +823,9 @@ function addPnpmSnapshotPackageNodes(context: PnpmParseContext): void {
       sidecar.importerByPath,
     )
     if (recoveredPeers.length > 0) recoveredPeersBySnapshotKey.set(snapshotKey, recoveredPeers)
-    const peerContext = buildPeerContext([...peers, ...recoveredPeers], sidecar.importerByPath, opaquePeers)
-    const nodeId = serializeNodeId(name, version, peerContext)
+    const peerContext = withPnpmPeerSources(buildPeerContext([...peers, ...recoveredPeers], sidecar.importerByPath, opaquePeers), context.sources)
+    const source = recordedPnpmSourceOf(pkgEntry)
+    const nodeId = serializeNodeId(name, version, peerContext, undefined, source)
     idBySnapshotKey.set(snapshotKey, nodeId)
     if (seenIds.has(nodeId)) continue
     seenIds.add(nodeId)
@@ -827,10 +839,11 @@ function addPnpmSnapshotPackageNodes(context: PnpmParseContext): void {
       })
       continue
     }
-    addPackageNode(builder, sidecar, name, version, peerContext, nodeId, pkgEntry, diagnostics, context.options.registryFor, resolvePatchForNode(patchDirectives, name, version, nodeId, diagnostics))
+    addPackageNode(builder, sidecar, name, version, peerContext, nodeId, pkgEntry, diagnostics, context.options.registryFor, resolvePatchForNode(patchDirectives, name, version, nodeId, diagnostics), source)
     recordDirectoryResolution(context, nodeId, pkgEntry)
     const nodeSidecar = sidecar.nodes.get(nodeId)
     if (nodeSidecar !== undefined) nodeSidecar.snapshotKey = snapshotKey
+    capturePnpmUrlPackageIdentity(nodeSidecar, pkgEntry, bareKey, nativeVersion)
     if (isPlainObject(snapEntry) && Array.isArray(snapEntry.transitivePeerDependencies)) {
       if (nodeSidecar !== undefined) {
         nodeSidecar.transitivePeerDependencies = (snapEntry.transitivePeerDependencies as string[]).slice()
@@ -968,7 +981,7 @@ function addPnpmInlinePackageNodes(context: PnpmParseContext): void {
   const { shape, builder, diagnostics, sidecar, patchDirectives, packagesMap, seenIds, idByPackagesKey } = context
   for (const pkgKey of Object.keys(packagesMap)) {
     const stripped = stripPackagesKeyPrefix(pkgKey, shape.packagesKeyShape)
-    const parsed = parsePackagesOrSnapshotKey(stripped)
+    const parsed = parsePnpmEntryKey(stripped, packagesMap[pkgKey])
     if (parsed === undefined) {
       diagnostics.push({
         code: 'PNPM_BAD_ENTRY',
@@ -978,19 +991,45 @@ function addPnpmInlinePackageNodes(context: PnpmParseContext): void {
       })
       continue
     }
-    const { name, version, peers, opaquePeers } = parsed
-    const peerContext = buildPeerContext(peers, sidecar.importerByPath, opaquePeers)
-    const nodeId = serializeNodeId(name, version, peerContext)
+    const { name, version: nativeVersion, peers, opaquePeers } = parsed
+    const nativePeers = buildPeerContext(peers, sidecar.importerByPath, opaquePeers)
+    const peerContext = withPnpmPeerSources(nativePeers, context.sources)
+    const pkgEntry = packagesMap[pkgKey]!
+    const version = pnpmPackageVersionOf(pkgEntry, nativeVersion)
+    const source = recordedPnpmSourceOf(pkgEntry)
+    const nodeId = serializeNodeId(name, version, peerContext, undefined, source)
     if (seenIds.has(nodeId)) continue
     seenIds.add(nodeId)
     idByPackagesKey.set(pkgKey, nodeId)
-    const pkgEntry = packagesMap[pkgKey]!
-    addPackageNode(builder, sidecar, name, version, peerContext, nodeId, pkgEntry, diagnostics, context.options.registryFor, resolvePatchForNode(patchDirectives, name, version, nodeId, diagnostics))
+    addPackageNode(builder, sidecar, name, version, peerContext, nodeId, pkgEntry, diagnostics, context.options.registryFor, resolvePatchForNode(patchDirectives, name, version, nodeId, diagnostics), source)
+    const nodeSidecar = sidecar.nodes.get(nodeId)
+    capturePnpmUrlPackageIdentity(nodeSidecar, pkgEntry, pkgKey, nativeVersion)
+    if (nodeSidecar !== undefined && nativePnpmPeerId(serializeNodeId(name, version, peerContext))
+      !== serializeNodeId(name, nativeVersion, nativePeers)) nodeSidecar.packageKey = pkgKey
+    if (nodeSidecar?.packageKey !== undefined) nodeSidecar.snapshotKey = stripped
     recordDirectoryResolution(context, nodeId, pkgEntry)
     if (isPlainObject(pkgEntry) && typeof pkgEntry.dev === 'boolean') {
       const nodeSidecar = sidecar.nodes.get(nodeId)
       if (nodeSidecar !== undefined) nodeSidecar.dev = pkgEntry.dev
     }
+  }
+}
+
+function capturePnpmUrlPackageIdentity(
+  sidecar: PnpmNodeSidecar | undefined,
+  entry: unknown,
+  key: string,
+  nativeVersion: string,
+): void {
+  const version = pnpmPackageVersionOf(entry, nativeVersion)
+  const hostKeyIdentity = recordedPnpmGitKeyIdentity(key, entry)
+  if (sidecar === undefined || (version === nativeVersion && hostKeyIdentity === undefined)) return
+  sidecar.packageKey = key
+  sidecar.nativeVersion = hostKeyIdentity?.version ?? version
+  if (hostKeyIdentity !== undefined) sidecar.nativeName = hostKeyIdentity.name
+  if (isPlainObject(entry) && typeof entry.prepare === 'boolean') sidecar.prepare = entry.prepare
+  if (isPlainObject(entry) && isPlainObject(entry.resolution) && typeof entry.resolution.gitHosted === 'boolean') {
+    sidecar.gitHosted = entry.resolution.gitHosted
   }
 }
 
@@ -1192,7 +1231,7 @@ function addPnpmSnapshotTreeEdges(
   const { yaml, seenIds, idBySnapshotKey, recoveredPeersBySnapshotKey } = context
   const snapshotsMap = isPlainObject(yaml.snapshots) ? yaml.snapshots : {}
   for (const snapshotKey of Object.keys(snapshotsMap)) {
-    const parsed = parsePackagesOrSnapshotKey(snapshotKey)
+    const parsed = parsePnpmEntryKey(snapshotKey, context.packagesMap[stripPeerContextFromNodeId(snapshotKey)])
     if (parsed === undefined) continue
     const srcId = idBySnapshotKey.get(snapshotKey)
     if (srcId === undefined) continue
@@ -1213,7 +1252,7 @@ function addPnpmInlineTreeEdges(
     const srcId = idByPackagesKey.get(pkgKey)
     if (srcId === undefined) continue
     const stripped = stripPackagesKeyPrefix(pkgKey, shape.packagesKeyShape)
-    const parsed = parsePackagesOrSnapshotKey(stripped)
+    const parsed = parsePnpmEntryKey(stripped, packagesMap[pkgKey])
     if (parsed === undefined) continue
     const pkgEntry = packagesMap[pkgKey]
     if (!isPlainObject(pkgEntry)) continue
@@ -1253,9 +1292,11 @@ function pnpmPackageNode(
   peerContext: string[],
   nodeId: string,
   patch: string | undefined,
+  source: string | undefined,
 ): Node {
   const node: Node = { id: nodeId, name, version, peerContext }
   if (patch !== undefined) node.patch = patch
+  if (source !== undefined) node.source = source
   return node
 }
 
@@ -1329,13 +1370,14 @@ function addPackageNode(
   diagnostics: Diagnostic[],
   registryFor?: (packageName: string) => string | undefined,
   patch?: string,
+  source?: string,
 ): void {
-  builder.addNode(pnpmPackageNode(name, version, peerContext, nodeId, patch))
+  builder.addNode(pnpmPackageNode(name, version, peerContext, nodeId, patch, source))
   const nodeSc = pnpmNodeSidecar(pkgEntry)
   sidecar.nodes.set(nodeId, nodeSc)
   const payload = pnpmPackagePayload(pkgEntry, nodeId, diagnostics, nodeSc, name, version, registryFor)
   if (Object.keys(payload).length > 0) {
-    builder.setTarball({ name, version, patch }, payload)
+    builder.setTarball({ name, version, patch, source }, payload)
   }
 }
 
@@ -1558,6 +1600,8 @@ function resolveParsedDependencyTarget(
   rawValue: string,
 ): ResolvedDependencyTarget | undefined {
   const mappedDirect = context.idBySnapshotKey.get(`${depName}@${rawValue}`)
+    ?? context.idByPackagesKey.get(`/${depName}@${rawValue}`)
+    ?? context.idByPackagesKey.get(`${depName}@${rawValue}`)
   if (mappedDirect !== undefined) return { targetId: mappedDirect, aliasSlot: undefined }
   const direct = resolveSnapshotTarget(
     context.seenIds,
@@ -1567,7 +1611,9 @@ function resolveParsedDependencyTarget(
   )
   if (direct !== undefined) return { targetId: direct, aliasSlot: undefined }
   const mappedAlias = context.idBySnapshotKey.get(rawValue)
-  if (mappedAlias !== undefined) return { targetId: mappedAlias, aliasSlot: depName }
+    ?? (rawValue.startsWith('github.com/') ? context.idByPackagesKey.get(rawValue) : undefined)
+  if (mappedAlias !== undefined) return { targetId: mappedAlias,
+    aliasSlot: mappedAlias.startsWith(`${depName}@`) ? undefined : depName }
   const alias = resolveAliasedSnapshotTarget(
     context.seenIds,
     rawValue,
@@ -2185,15 +2231,17 @@ function writePnpmStringifyImporters(context: PnpmStringifyContext): void {
 function writePnpmStringifyPackages(context: PnpmStringifyContext): void {
   const { graph, shape, sidecar, workspacePeerProjection, resolvedNodes, out } = context
   const packagesUsed = new Set<string>()
+  const keyFor = (node: Node) => sidecar?.nodes.get(node.id)?.packageKey
+    ?? packagesKeyForNode(node, shape, workspacePeerProjection)
   for (const node of resolvedNodes) {
-    packagesUsed.add(packagesKeyForNode(node, shape, workspacePeerProjection))
+    packagesUsed.add(keyFor(node))
   }
 
   const packages: YamlMap = {}
   if (shape.peerContextLocation === 'snapshots-keys') {
     const bareToNodes = new Map<string, Node[]>()
     for (const node of resolvedNodes) {
-      const bareKey = `${node.name}@${node.version}`
+      const bareKey = keyFor(node)
       const siblings = bareToNodes.get(bareKey) ?? []
       siblings.push(node)
       bareToNodes.set(bareKey, siblings)
@@ -2211,11 +2259,10 @@ function writePnpmStringifyPackages(context: PnpmStringifyContext): void {
     }
   } else {
     const sortedNodes = resolvedNodes.slice().sort((left, right) => cmpStr(
-      packagesKeyForNode(left, shape, workspacePeerProjection),
-      packagesKeyForNode(right, shape, workspacePeerProjection),
+      keyFor(left), keyFor(right),
     ))
     for (const node of sortedNodes) {
-      const key = packagesKeyForNode(node, shape, workspacePeerProjection)
+      const key = keyFor(node)
       packages[key] = buildPackageEntry(graph, sidecar, workspacePeerProjection, node, shape)
     }
   }
@@ -2397,7 +2444,8 @@ function resolvePackageBlock(
 ): Record<string, unknown> | undefined {
   const key = context.shape.hasSnapshots
     ? (context.snapshotKeyById.get(pkg.id) ?? nodeIdToSnapshotKey(pkg, context.workspacePeerProjection))
-    : packagesKeyForNode(pkg, context.shape, context.workspacePeerProjection)
+    : (context.sidecar?.nodes.get(pkg.id)?.packageKey
+      ?? packagesKeyForNode(pkg, context.shape, context.workspacePeerProjection))
   const entry = context.shape.hasSnapshots
     ? context.snapshotsMap?.[key]
     : context.packagesMap?.[key]
@@ -2532,7 +2580,7 @@ function nativePeerSuffix(
 ): string {
   return peers.flatMap(peer => {
     const restored = denormalizeWorkspaceToken(peer, ownerId, projection)
-    return restored === undefined ? [] : [`(${restored})`]
+    return restored === undefined ? [] : [`(${nativePnpmPeerId(restored)})`]
   }).join('')
 }
 
@@ -2738,13 +2786,14 @@ function createPackageEntryContext(
 }
 
 function writePackageResolution(context: PackageEntryContext): void {
-  const { entry, representative, tarball } = context
+  const { entry, representative, tarball, nodeSc } = context
   const nativeResolution = tarball?.nativeResolution
   const nativeIsPnpmUrl = nativeResolution !== undefined
     && (nativeResolution.startsWith('http://') || nativeResolution.startsWith('https://'))
   const derivedPnpm = derivePnpmResolutionFromCanonical(tarball?.resolution)
   if (tarball !== undefined) {
     const resolution: YamlMap = {}
+    if (nodeSc?.gitHosted !== undefined) resolution.gitHosted = nodeSc.gitHosted
     const sri = emitSriForRegistry(tarball.integrity, nativeResolution)
     if (sri !== undefined) resolution.integrity = sri
     if (nativeIsPnpmUrl) resolution.tarball = stripRegistrySha1Fragment(nativeResolution!)
@@ -2767,12 +2816,15 @@ function writePackageResolution(context: PackageEntryContext): void {
 
 function writePackageMetadata(context: PackageEntryContext): void {
   const { entry, nodeSc, tarball } = context
+  if (nodeSc?.nativeName !== undefined) entry.name = nodeSc.nativeName
+  if (nodeSc?.nativeVersion !== undefined) entry.version = nodeSc.nativeVersion
   if (nodeSc?.engines !== undefined && Object.keys(nodeSc.engines).length > 0) {
     entry.engines = flowMap({ ...nodeSc.engines })
   } else if (tarball?.engines !== undefined && Object.keys(tarball.engines).length > 0) {
     entry.engines = flowMap({ ...tarball.engines })
   }
   if (tarball?.deprecated !== undefined && tarball.deprecated !== '') entry.deprecated = tarball.deprecated
+  if (nodeSc?.prepare !== undefined) entry.prepare = nodeSc.prepare
   if (nodeSc?.hasBin === true) entry.hasBin = true
   const os = nodeSc?.os ?? tarball?.os
   const cpu = nodeSc?.cpu ?? tarball?.cpu
@@ -3382,12 +3434,14 @@ export function isPlainObject(value: unknown): value is Record<string, any> {
  */
 export function resolvePeerTargetById(seenIds: Set<string>, peerName: string, peerVersion: string): string | undefined {
   const fullId = `${peerName}@${peerVersion}`
-  if (seenIds.has(fullId)) return fullId
+  const exact = resolvePnpmSourceTarget(seenIds, fullId)
+  if (exact !== undefined) return exact
   // Strip any nested suffix to recover the bare base key for the fallbacks.
   const suffixStart = peerVersion.indexOf('(')
   const bareVersion = suffixStart === -1 ? peerVersion : peerVersion.slice(0, suffixStart)
   const bareId = `${peerName}@${bareVersion}`
-  if (bareId !== fullId && seenIds.has(bareId)) return bareId
+  const bare = resolvePnpmSourceTarget(seenIds, bareId)
+  if (bare !== undefined) return bare
   // Last resort — a same-base peer-virt instance (partial peer-set references,
   // e.g. a dep reference omitting a peer the target carries). Any same-base
   // instance satisfies the seal's base-key projection, but the pick MUST be
@@ -3530,11 +3584,102 @@ export function resolveLinkPath(importerPath: string, relTarget: string): string
   return stack.join('/')
 }
 
-/**
- * Build a `TarballPayload` from a pnpm `packages[<id>]` entry. Returns
- * `undefined` when no derivable payload fields are present (verbatim
- * `setTarball` skip semantics). Shared across pnpm-family adapters.
- */
+/** A producer URL depPath has a distinct, explicitly recorded package version. */
+export function pnpmPackageVersionOf(entry: unknown, keyVersion: string): string {
+  return /^https?:\/\//.test(keyVersion) && isPlainObject(entry) && typeof entry.version === 'string'
+    && isPlainObject(entry.resolution) && entry.resolution.tarball === keyVersion
+    ? entry.version : keyVersion
+}
+
+/** Recover a host-path key only from mutually agreeing, recorded Git facts. */
+export function recordedPnpmGitKeyIdentity(key: string, entry: unknown): { name: string; version: string } | undefined {
+  if (!isPlainObject(entry) || typeof entry.name !== 'string' || typeof entry.version !== 'string'
+    || !isPlainObject(entry.resolution) || typeof entry.resolution.tarball !== 'string') return undefined
+  const canonical = parseResolutionRecipe(entry.resolution.tarball, { sourceKind: 'pnpm-tarball' })
+  if (canonical.type !== 'git' || canonical.hostingProvider !== 'github') return undefined
+  let url: URL
+  try { url = new URL(canonical.url) } catch { return undefined }
+  const nativeKey = `${url.hostname}${url.pathname.replace(/\.git$/, '')}/${canonical.sha}`
+  return key === nativeKey ? { name: entry.name, version: entry.version } : undefined
+}
+
+function parsePnpmEntryKey(key: string, entry: unknown): ParsedPackagesOrSnapshotKey | undefined {
+  const ordinary = parsePackagesOrSnapshotKey(key)
+  if (ordinary !== undefined) return ordinary
+  const identity = recordedPnpmGitKeyIdentity(key, entry)
+  return identity === undefined ? undefined : { ...identity, peers: [], opaquePeers: [] }
+}
+
+/** Source slots require a recorded native URL, not a registry guessed from config. */
+export function recordedPnpmSourceOf(entry: unknown): string | undefined {
+  if (!isPlainObject(entry) || !isPlainObject(entry.resolution)
+    || typeof entry.resolution.tarball !== 'string') return undefined
+  return sourceDiscriminatorOf(parseResolutionRecipe(entry.resolution.tarball, { sourceKind: 'pnpm-tarball' }))
+}
+
+interface PnpmRecordedSourceIdentity { readonly version: string; readonly source?: string }
+
+/** Only an unambiguous recorded identity can qualify a native name/version peer. */
+export function indexPnpmSources(
+  entries: Readonly<Record<string, unknown>>,
+  parseKey: (key: string) => { name: string; version: string } | undefined,
+): ReadonlyMap<string, PnpmRecordedSourceIdentity> {
+  const variants = new Map<string, Map<string, PnpmRecordedSourceIdentity>>()
+  const add = (key: string, identity: PnpmRecordedSourceIdentity) => {
+    const values = variants.get(key) ?? new Map<string, PnpmRecordedSourceIdentity>()
+    values.set(JSON.stringify(identity), identity)
+    variants.set(key, values)
+  }
+  for (const [key, entry] of Object.entries(entries)) {
+    const parsed = parseKey(key)
+    if (parsed === undefined) continue
+    const source = recordedPnpmSourceOf(entry)
+    const identity = { version: pnpmPackageVersionOf(entry, parsed.version),
+      ...(source === undefined ? {} : { source }) }
+    add(`${parsed.name}@${parsed.version}`, identity)
+    add(`${parsed.name}@${identity.version}`, identity)
+  }
+  const result = new Map<string, PnpmRecordedSourceIdentity>()
+  for (const [base, sources] of variants) {
+    if (sources.size === 1) result.set(base, [...sources.values()][0]!)
+  }
+  return result
+}
+
+export function withPnpmPeerSources(peers: readonly string[], sources: ReadonlyMap<string, PnpmRecordedSourceIdentity>): string[] {
+  return peers.map(peer => {
+    const parsed = parsePackagesOrSnapshotKey(peer)
+    if (parsed === undefined) return peer // opaque peer-set hash
+    const nested = withPnpmPeerSources([
+      ...parsed.peers.map(p => `${p.name}@${p.version}${p.nested}`), ...parsed.opaquePeers,
+    ], sources)
+    const identity = sources.get(`${parsed.name}@${parsed.version}`)
+    return serializeNodeId(parsed.name, identity?.version ?? parsed.version, nested, undefined, identity?.source)
+  }).sort(cmpStr)
+}
+
+/** Native depPaths never contain canonical +src slots, including nested peers. */
+export function nativePnpmPeerId(id: string): string {
+  return id.replace(/\+src=[0-9a-f]{16}(?=\(|\)|$)/g, '')
+}
+
+/** No first-match source guessing: multiple same-key sources stay unresolved. */
+export function resolvePnpmSourceTarget(ids: ReadonlySet<string>, candidate: string): string | undefined {
+  if (ids.has(candidate)) return candidate
+  const base = stripPeerContextFromNodeId(candidate)
+  const suffix = candidate.slice(base.length)
+  const prefix = `${base}+src=`
+  let match: string | undefined
+  for (const id of ids) {
+    if (!id.startsWith(prefix) || id.slice(prefix.length + 16) !== suffix
+      || !/^[0-9a-f]{16}$/.test(id.slice(prefix.length, prefix.length + 16))) continue
+    if (match !== undefined) return undefined
+    match = id
+  }
+  return match
+}
+
+/** Build canonical metadata from a pnpm native packages entry. */
 export function tarballPayloadOf(
   entry: unknown,
   subject: string,
@@ -3906,10 +4051,10 @@ function resolveSnapshotTarget(
   // the bare key.
   const peerContext = buildPeerContext(parsedTail.peers, importerByPath, parsedTail.opaquePeers)
   const candidateId = serializeNodeId(parsedTail.name, parsedTail.version, peerContext)
-  if (seenIds.has(candidateId)) return candidateId
+  const exact = resolvePnpmSourceTarget(seenIds, candidateId)
+  if (exact !== undefined) return exact
   const bareId = `${parsedTail.name}@${parsedTail.version}`
-  if (seenIds.has(bareId)) return bareId
-  return undefined
+  return resolvePnpmSourceTarget(seenIds, bareId)
 }
 
 /**
@@ -3934,10 +4079,10 @@ function resolveAliasedSnapshotTarget(
   // append hashed peer-set token(s) (#69/). See resolveSnapshotTarget.
   const peerContext = buildPeerContext(parsed.peers, importerByPath, parsed.opaquePeers)
   const candidateId = serializeNodeId(parsed.name, parsed.version, peerContext)
-  if (seenIds.has(candidateId)) return candidateId
+  const exact = resolvePnpmSourceTarget(seenIds, candidateId)
+  if (exact !== undefined) return exact
   const bareId = `${parsed.name}@${parsed.version}`
-  if (seenIds.has(bareId)) return bareId
-  return undefined
+  return resolvePnpmSourceTarget(seenIds, bareId)
 }
 
 /**

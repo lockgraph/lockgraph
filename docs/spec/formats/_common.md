@@ -1276,9 +1276,19 @@ how the yarn family keys an entry-key descriptor:
   `npm:<target>@<range>` remains in `range`, because shortening it to
   `<target>@<range>` loses the registry-alias protocol even though no alternate
   descriptor name exists.
-- `overrideRange` — the pin an override / yarn `resolutions` forced onto a
-  **completed** edge (stamped by completion/remediation when an override governs
-  the edge; absent otherwise). It does **not** participate in identity.
+- `overrideRange` — the pin an override / yarn `resolutions` forced onto an
+  edge. Completion/remediation stamp it on a **completed** edge an override
+  governs; the yarn parsers stamp it at parse when the declared override map
+  governs the edge (yarn-classic: whenever an override matches; yarn-berry:
+  when Rung 2 of the [descriptor ladder](#52-the-resolution-ladder-normative)
+  bound it). Absent otherwise. It does **not** participate in identity.
+  It is the one carrier of that governance that survives a change of graph
+  handle (`refurbish`, `mutate`, completion): the parse-time override map is
+  bound to the parsed graph only. The strict output probe re-reads an emitted
+  yarn lock with overrides rebuilt from these stamps, so an edge a resolution
+  bound — above all one redirected to a **differently named** package — must
+  carry it, or the reparse cannot re-join the consumer and the probe reports
+  `COMPLETENESS_OUTPUT_GRAPH_MISMATCH` for a byte-identical lock.
 
 The yarn adapters key a **non-aliased** entry-key descriptor by
 `overrideRange ?? range` — reproducing yarn's collapse of a bare-`resolutions`
@@ -1410,6 +1420,13 @@ keyed `csstype@npm:^3.1.3`. Two further facts make a naive fix unsafe:
   `patch:` / `portal:` / git descriptor, not a registry version, so the
   resolver must re-feed the pin's target through the *whole* ladder rather
   than assume a semver point.
+- **The pin may target a differently named package.** A `resolutions` value
+  `npm:<other>@<version>` keys the entry by the *original* name and the pin
+  (`"@parcel/watcher@npm:empty-npm-package@1.0.0"`) while `resolution:` names
+  the other package (`"empty-npm-package@npm:1.0.0"`); the consumer still
+  declares `"@parcel/watcher": "npm:^2.4.1"`. Rung 3 searches siblings by the
+  declared name, so it never sees the target: only the override map binds this
+  edge.
 
 yarn writes **no lock-borne resolutions** — the override declaration lives in
 `package.json` only. So the override map exists at parse time **iff the caller
@@ -1464,7 +1481,7 @@ miss — it never drops an edge, so the shrink-only invariant still holds.
 | --- | --- |
 | **0 — exact** | `index.get("<name>@<descriptor>")` — exact entry-key string match. Unchanged, first, O(1). |
 | **1 — structural fallbacks** (berry only) | A `patch:` descriptor binds to its patch node after the entry-key's `::version=…&hash=…[&locator=…]` param block is stripped; a `link:` / `portal:` descriptor binds via the `::locator=<consumer>` qualifier reconstructed from the consumer's own resolution. More-specific than the rungs below, so it runs first. |
-| **2 — override map** | If an override constraint matches `(depName, declaredRange, consumerPath)`, resolve its `to` target by feeding `to` **back through Rungs 0+1** (`to:"3.0.9"` → the exact `<name>@npm:3.0.9` node; `to:"patch:…"` → the patch node). This handles the NON-satisfying pin. The override is **authoritative** — a human declaration beats inference — so it precedes semver. |
+| **2 — override map** | If an override constraint matches `(depName, declaredRange, consumerPath)`, resolve its `to` target by feeding `to` **back through Rungs 0+1** (`to:"3.0.9"` → the exact `<name>@npm:3.0.9` node; `to:"patch:…"` → the patch node). This handles the NON-satisfying pin. The override is **authoritative** — a human declaration beats inference — so it precedes semver. *(berry) A Rung-2 bind stamps the matched `to` onto the edge as `overrideRange` ([§4.4](#44-graph)), so the governance outlives the parsed graph handle.* |
 | **3 — source-gated semver** | For an `npm:`/bare descriptor **only**, among the entries that share `depName` and whose **source is a registry tarball**, pick the **max-satisfying** locked version. A single eligible registry sibling binds directly (the unique pin yarn chose, even if its version does not satisfy the bare range). A final tie at the maximum → **diagnose and drop**, never guess. *(berry) When the bound node has a sibling `patch:` copy of the same `name@version` and no override fired, the* **patch-preference overlay** ([§5.5](#55-patch-preference-lock-borne)) *redirects the edge onto the patched copy.* |
 | **3.5 — dist-tag** | For an `npm:`/bare descriptor whose inner token is a published **dist-TAG** (`latest`, `next`) rather than a semver range (`semver.validRange(tag) === null`), among the same registry-**tarball** entries that share `depName`, bind the **single** eligible sibling. A tag against **≥2** registry siblings is **diagnose and drop** — a tag is a channel pointer the lock cannot resolve and `next` is frequently older than `latest`, so a max-version pick would be actively wrong. Source-gated exactly like Rung 3. |
 | **3.6 — catalog** | A `catalog:` / `catalog:<name>` descriptor (pnpm & yarn-berry catalogs) defers its range to a catalog defined **outside** the lockfile (`.yarnrc.yml` / `pnpm-workspace.yaml` / root `package.json`); the lock already carries the entry the catalog points at, so bind the **single** registry-**tarball** sibling that shares `depName`. With **≥2** (or 0) siblings the catalog could name any and the lock cannot tell which, so it **falls through to Rung 4** — the `catalog:` descriptor is preserved verbatim (F8), never guessed. Source-gated exactly like Rung 3/3.5. Without this rung the descriptor drops and the whole cataloged subtree looks orphaned to a downstream reachability/GC pass. |
@@ -1569,3 +1586,32 @@ redirects that edge onto the patched copy; it does not leave the base reachable.
 **Shrink-only preserved.** The overlay re-targets an already-bound edge (base →
 patched copy); it never drops one. The ladder's dropped-edge set therefore still
 only ever shrinks ([§5.2](#52-the-resolution-ladder-normative)).
+
+### 5.6 One descriptor, one resolution (completion)
+
+A yarn-family lock is keyed by descriptor, so each descriptor has exactly one
+resolution project-wide. A Yarn `resolutions` entry likewise applies to every request
+that matches its pattern, never to one consumer.
+
+Completion therefore binds a dependency it wires as follows:
+
+- **Descriptor identical to an existing entry key** (after protocol normalization):
+  the dependency takes that entry's resolution, even when the version is outside the
+  range. The entry may hold a declared override, a forced `replaceVersion` edit, or the
+  input's own out-of-range key. When the version is outside the range, completion emits
+  `COMPLETION_DESCRIPTOR_RESOLUTION_SHARED` (warning) with the consumer as subject and
+  `descriptor`, `resolution` and `version` as data. A binding that a declared override
+  explains is reused silently.
+- **Any other descriptor**: reuse through find-up, the project-wide search, or a
+  preferred patch variant requires a version that satisfies the range. Otherwise the
+  dependency resolves from the registry.
+
+Emitting two entries under one descriptor is impossible by construction. A target keyed
+by install path or snapshot (npm, pnpm, bun) has no descriptor identity, so the
+exception does not apply there.
+
+> **Measured** · Yarn 1.22.22 · 2026-10-21 · a real project lock after `send`
+> 0.18.0 → 0.19.0 (forced over `express`'s exact `send "0.18.0"`) and `serve-static`
+> 1.15.0 → 1.16.0, which still declares `send "0.18.0"`: the output carries one
+> `send@0.18.0` entry at 0.19.0 for both consumers, and `--frozen-lockfile` accepts it
+> unchanged.

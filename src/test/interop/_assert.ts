@@ -1,6 +1,7 @@
 import type { Diagnostic, Graph, GraphDiff } from '../../main/ts/graph.ts'
 import { ALL_FEATURES, type ConversionContract } from './_matrix.ts'
 import { featurePresence, graphSubset } from './_graph-features.ts'
+import { rootPlaceholderProjection } from './_root-placeholders.ts'
 
 export type AssertConversionContractInput = {
   graphSource: Graph
@@ -42,8 +43,11 @@ export function assertConversionContract(
   )
 
   const failures: string[] = []
+  if (!rootPlaceholderProjection(input.graphSource, input.graphDestination, contract.rootIdentity).valid) {
+    failures.push('native root boundary changed a real identity or non-placeholder root field')
+  }
   const missingPreserved = contract.preserved.filter(feature =>
-    !graphSubset(input.graphSource, input.graphDestination, [feature]))
+    !graphSubset(input.graphSource, input.graphDestination, [feature], contract.rootIdentity))
   if (missingPreserved.length > 0) {
     failures.push(`undeclared loss (regression bug): ${missingPreserved.join(', ')}`)
   }

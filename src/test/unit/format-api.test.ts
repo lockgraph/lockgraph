@@ -160,7 +160,7 @@ describe('parse', () => {
 })
 
 describe('stringify', () => {
-  const graph = parse(pnpmLock, 'pnpm-v9')
+  const graph = parse(pnpmLock, 'pnpm-v9', { manifests: { '': { name: 'format-api-case' } } })
 
   it('takes the graph first with the format second', () => {
     expect(stringify(graph, 'npm-3')).toBe(stringify('npm-3', graph))
@@ -200,7 +200,7 @@ describe('check', () => {
 
 describe('round trip', () => {
   it('reads and writes through the input-first pair', () => {
-    const out = stringify(parse(pnpmLock), 'npm-3')
+    const out = stringify(parse(pnpmLock, { manifests: { '': { name: 'format-api-case' } } }), 'npm-3')
     expect(detect(out)).toBe('npm-3')
     expect(ids(parse(out))).toEqual(ids(parse(out, 'npm-3')))
   })

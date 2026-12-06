@@ -23,7 +23,7 @@ pinning, license filtering — is the primary one.
 import { readFile, writeFile } from 'node:fs/promises'
 import { parse, stringify } from 'lockgraph'
 
-const graph = parse(await readFile('pnpm-lock.yaml', 'utf8'))
+const graph = parse(await readFile('pnpm-lock.yaml', 'utf8'), 'pnpm-v9', { cwd: process.cwd() })
 await writeFile('package-lock.json', stringify(graph, 'npm-3'))
 ```
 
@@ -117,13 +117,19 @@ Node ≥ 14.18, ESM only. CommonJS consumers use `await import('lockgraph')`.
 import { readFile, writeFile } from 'node:fs/promises'
 import { convert } from 'lockgraph'
 
-const lock = await convert(await readFile('pnpm-lock.yaml', 'utf8'), { target: 'npm-3' })
+const lock = await convert(await readFile('pnpm-lock.yaml', 'utf8'), {
+  target: 'npm-3',
+  cwd: process.cwd(),
+})
 await writeFile('package-lock.json', lock)
 ```
 
-It converts, so it returns the bytes. This pair needs nothing but the lock; most need
-more, and say which rather than guessing. An unmet target throws `LockfileError`
-carrying the whole diagnostic record, so only non-fatal findings are worth observing:
+It converts, so it returns the bytes. A pnpm lock does not record the project's own
+name, but npm's does. Given `cwd`, lockgraph reads the name from the project's
+`package.json`, or, for a nameless one, uses the directory name as npm does; with no
+project root, strict output defers rather than guess. Other pairs may need more evidence, and say which. An unmet
+target throws `LockfileError` carrying the whole diagnostic record, so only non-fatal
+findings are worth observing:
 
 <!-- readme-example id="convert-diagnostics" mode="fixture:yarn-berry-v9-in-place" -->
 ```ts

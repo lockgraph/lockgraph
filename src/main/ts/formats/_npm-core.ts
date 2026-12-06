@@ -47,8 +47,9 @@ import {
   type TarballPayload,
 } from '../graph.ts'
 import { optimizeUnreachable } from './_optimize.ts'
-import { locateAuthoritativeRootNode } from './_root-authority.ts'
+import { locateAuthoritativeRootNode, npmTopLevelRootName, rootManifestIdentity } from './_root-authority.ts'
 import { LockfileError } from '../api/errors.ts'
+import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
 import { parseSri, emitSriForRegistry, isEmptyIntegrity } from '../recipe/integrity.ts'
 import {
   emitDropped as patchEmitDropped,
@@ -324,8 +325,22 @@ export function stringifyFamily(
 
   const rootNode = locateAuthoritativeRootNode(graph, sidecar)
   const rootMeta = sidecar?.rootMeta
-  const rootName = rootMeta?.name ?? rootNode?.name ?? ''
-  const rootVersion = rootMeta?.version ?? rootNode?.version ?? '0.0.0'
+  const rootIdentity = rootNode === undefined ? undefined : rootManifestIdentity(graph, rootNode)
+  // Native top-level fields and packages[""] can legitimately disagree. Keep
+  // the captured top-level authority for replay; cross-format roots have none.
+  const rootName = rootMeta?.name ?? (rootNode === undefined ? '' : npmTopLevelRootName(graph, rootNode))
+  const rootVersion = rootMeta?.version ?? (rootIdentity === undefined ? '0.0.0' : rootIdentity.version)
+  if (rootNode !== undefined && rootName === undefined) {
+    emitDiagnostic({
+      code: 'NPM_ROOT_NAME_UNKNOWN',
+      severity: 'warning',
+      subject: rootNode.id,
+      message: adapterMutationLineageOf(graph)?.workspaceRoot === undefined
+        ? 'npm derives a nameless project top-level name from its directory; supply a root manifest and an explicit project root (cwd/workspaceRoot)'
+        : 'root package.json manifest could not be read at the known project root; supply a readable root manifest before npm emission',
+      data: { feature: 'root:directory-derived-name' },
+    })
+  }
   const plannedInstallPaths = deriveInstallPathsForStringify(graph, sidecar, rootNode, emitDiagnostic)
 
   const packages: Record<string, unknown> = {}
@@ -456,8 +471,8 @@ export function stringifyFamily(
   }
 
   const out: Record<string, unknown> = {
-    name: rootName,
-    version: rootVersion,
+    ...(rootName === undefined ? {} : { name: rootName }),
+    ...(rootVersion === undefined ? {} : { version: rootVersion }),
     lockfileVersion: config.lockfileVersion,
     requires: rootMeta?.requires ?? true,
     packages: sortRecord(packages),
@@ -1753,8 +1768,11 @@ function buildRootEntry(
   emitDiagnostic: (d: Diagnostic) => void = () => undefined,
 ): Record<string, unknown> {
   const body = cloneNativeRootEntry(rootMeta, config)
-  body.name = rootNode.name
-  body.version = rootNode.version
+  const identity = rootManifestIdentity(graph, rootNode)
+  if (identity.name === undefined) delete body.name
+  else body.name = identity.name
+  if (identity.version === undefined) delete body.version
+  else body.version = identity.version
 
   const blocks = collectManifestBlocks(graph, rootNode.id, sidecar, emitDiagnostic)
   overlayRootBlock(body, 'dependencies', blocks.dep)

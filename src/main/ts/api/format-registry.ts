@@ -61,6 +61,8 @@ export interface ParseDispatchContext {
 }
 
 export type StringifyDispatchContext = StringifyOptions & {
+  /** Parse-time source identity, supplied internally rather than inferred from the target. */
+  readonly sourceFormat?: FormatId
   readonly targetVersion?: string
   readonly pnpmWorkspacePeerProjection?: PnpmWorkspacePeerProjection
   readonly pnpmWorkspaceNames?: ReadonlyMap<string, string>
@@ -261,6 +263,7 @@ export const FORMAT_REGISTRY: Readonly<Record<FormatId, FormatAdapter>> = {
     check: bunText.check,
     parse: (input, context) => bunText.parse(input, { registryFor: context.registryFor }),
     stringify: (graph, context) => bunText.stringify(graph, {
+      sourceFormat: context.sourceFormat,
       lineEnding: context.lineEnding,
       onDiagnostic: context.onDiagnostic,
       overrides: context.overrides,
@@ -270,6 +273,7 @@ export const FORMAT_REGISTRY: Readonly<Record<FormatId, FormatAdapter>> = {
     check: bunTextV2.check,
     parse: (input, context) => bunTextV2.parse(input, { registryFor: context.registryFor }),
     stringify: (graph, context) => bunTextV2.stringify(graph, {
+      sourceFormat: context.sourceFormat,
       lineEnding: context.lineEnding,
       onDiagnostic: context.onDiagnostic,
       overrides: context.overrides,

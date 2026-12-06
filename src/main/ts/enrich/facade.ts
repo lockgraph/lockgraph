@@ -698,6 +698,7 @@ async function settleRegistryCompletion(
     const completed = await completeTransitives(working, registry.adapter, {
       overrides: policy.overrides,
       descriptorBindings: descriptorBindingsForTarget(working, targetRequest.format),
+      descriptorKeyed: targetRequest.format === 'yarn-classic' || targetRequest.format.startsWith('yarn-berry-'),
       packageVariants: packageVariantBindingsForTarget(working, targetRequest.format),
     })
     const conflictAssessment = await resolutionConflicts(
@@ -969,7 +970,12 @@ export async function enrich(
         workspaceRoot,
         ...(store === undefined ? {} : { store }),
       })
-  const targetRequest = targetRequestOf(options.target)
+  const declaredTarget = targetRequestOf(options.target)
+  const targetRequest = declaredTarget.format.startsWith('yarn-berry-')
+    && options.cacheKey !== undefined
+    && !('cacheKey' in declaredTarget && declaredTarget.cacheKey !== undefined)
+    ? { ...declaredTarget, cacheKey: options.cacheKey }
+    : declaredTarget
   const requestedCacheKey = 'cacheKey' in targetRequest
     ? targetRequest.cacheKey
     : undefined
@@ -1013,7 +1019,7 @@ export async function enrich(
 
   const registry = registryAuthority === undefined
     ? undefined
-    : yarnBerryPluginCompatRegistry(registryAuthority, targetRequest)
+    : yarnBerryPluginCompatRegistry(registryAuthority, targetRequest, working)
   const memoized = registry === undefined ? undefined : memoizeRegistry(registry)
   const completion = await settleRegistryCompletion(
     working,

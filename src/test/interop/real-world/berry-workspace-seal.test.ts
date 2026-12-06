@@ -18,14 +18,14 @@ const berryLock = readFileSync(
 describe('real-world berry workspace seal (yarn-audit-fix #4)', () => {
   it('parses berry monorepo lock where a portal: package depends on the root via workspace:^', () => {
     const g = parse('yarn-berry-v7', berryLock)
-    const root = g.getNode('@yarnpkg/monorepo@0.0.0-use.local')
+    const root = g.getNode('@yarnpkg/monorepo@0.0.0')
     expect(root).toBeDefined()
     // The fix permits the incoming edge — the root IS depended upon by locals.
-    expect(g.in('@yarnpkg/monorepo@0.0.0-use.local').length).toBeGreaterThan(0)
+    expect(g.in('@yarnpkg/monorepo@0.0.0').length).toBeGreaterThan(0)
     // …and at least one such incoming source is a local `portal:`/directory node
     // (not a workspace), which is exactly the case the old seal rejected.
     const incomingFromNonWorkspace = g
-      .in('@yarnpkg/monorepo@0.0.0-use.local')
+      .in('@yarnpkg/monorepo@0.0.0')
       .some(e => g.getNode(e.src)?.workspacePath === undefined)
     expect(incomingFromNonWorkspace).toBe(true)
   })

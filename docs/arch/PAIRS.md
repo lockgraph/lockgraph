@@ -44,7 +44,19 @@ this file was generated from:
   all, although a `yarn.lock` carries no project root, omits independent workspace
   members, and cannot classify `dev` or `peer`.
 
-So the generator applies a capability overlay of four rules on top of the declared
+For npm flat targets, a nameless project requires an explicit project root
+(`cwd`) so npm's directory-derived top-level name can be reproduced. Without
+either a real root name or that root path, strict output defers with
+`NPM_ROOT_NAME_UNKNOWN`; it never promotes the internal importer key to a name.
+
+The matrix's explicit `format-native-placeholders` root rule permits only
+synthesized root name/version fields to change when pnpm or Berry is emitted
+as npm or Bun. Recorded or manifest-derived root values must still match
+exactly. The root's other fields, every non-root identity, edge and payload
+remain subject to the existing comparisons; this rule declares no blanket
+workspace-rekey loss. Parser placeholder spelling is not changed.
+
+So the generator applies a capability overlay of 5 rules on top of the declared
 contracts, each traceable in `scripts/gen-pairs.mjs` to a measured fact. Where the
 two disagree, these rows are the stricter and the more truthful.
 
@@ -353,9 +365,9 @@ two disagree, these rows are the stricter and the more truthful.
 | To | Expected diagnostic | Add to the call | What the target drops | |
 | --- | --- | --- | --- | :-: |
 | `npm-1` | `PROJECTION_LOSS` (`edges`, `peer-virt`, `patch`, `tarballs`) | `strict: false` | unkeyable dependency edges; peer virtualization; the patch recipe; tarball payload metadata | ⚠️ |
-| `npm-2` | `PROJECTION_LOSS` (`peer-virt`) | `strict: false` | peer virtualization | ⚠️ |
-| `npm-3` | `PROJECTION_LOSS` (`peer-virt`) | `strict: false` | peer virtualization | ⚠️ |
-| `npm-4` | `PROJECTION_LOSS` (`peer-virt`) | `strict: false` | peer virtualization | ⚠️ |
+| `npm-2` | `NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)<br>`PROJECTION_LOSS` (`peer-virt`) | `sources.manifests` (root name) or explicit `cwd` (directory-derived name)<br>`strict: false` | peer virtualization | ⚠️ |
+| `npm-3` | `NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)<br>`PROJECTION_LOSS` (`peer-virt`) | `sources.manifests` (root name) or explicit `cwd` (directory-derived name)<br>`strict: false` | peer virtualization | ⚠️ |
+| `npm-4` | `NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)<br>`PROJECTION_LOSS` (`peer-virt`) | `sources.manifests` (root name) or explicit `cwd` (directory-derived name)<br>`strict: false` | peer virtualization | ⚠️ |
 | `yarn-classic` | `YARN_CLASSIC_NO_MANIFESTS`<br>`PROJECTION_LOSS` (`workspace-metadata`, `peer-virt`, `tarballs`) | `sources.manifests` (for `dev`)<br>`strict: false` | `peer` edges — no field in the target; workspace metadata; peer virtualization; tarball payload metadata | ⚠️ |
 | `yarn-berry-v4` | `ENRICH_REQUIRED`<br>`PROJECTION_LOSS` (`peer-virt`, `tarballs`, `workspace-rekey`) | `sources.artifacts` (Berry checksum)<br>`strict: false` | peer virtualization; tarball payload metadata; workspace node ids — rekeyed to the target's scheme, graph preserved | ⚠️ |
 | `yarn-berry-v5` | `ENRICH_REQUIRED`<br>`PROJECTION_LOSS` (`peer-virt`, `tarballs`, `workspace-rekey`) | `sources.artifacts` (Berry checksum)<br>`strict: false` | peer virtualization; tarball payload metadata; workspace node ids — rekeyed to the target's scheme, graph preserved | ⚠️ |
@@ -378,9 +390,9 @@ two disagree, these rows are the stricter and the more truthful.
 | To | Expected diagnostic | Add to the call | What the target drops | |
 | --- | --- | --- | --- | :-: |
 | `npm-1` | `PROJECTION_LOSS` (`edges`, `peer-virt`, `patch`, `tarballs`) | `strict: false` | unkeyable dependency edges; peer virtualization; the patch recipe; tarball payload metadata | ⚠️ |
-| `npm-2` | `PROJECTION_LOSS` (`peer-virt`) | `strict: false` | peer virtualization | ⚠️ |
-| `npm-3` | `PROJECTION_LOSS` (`peer-virt`) | `strict: false` | peer virtualization | ⚠️ |
-| `npm-4` | `PROJECTION_LOSS` (`peer-virt`) | `strict: false` | peer virtualization | ⚠️ |
+| `npm-2` | `NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)<br>`PROJECTION_LOSS` (`peer-virt`) | `sources.manifests` (root name) or explicit `cwd` (directory-derived name)<br>`strict: false` | peer virtualization | ⚠️ |
+| `npm-3` | `NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)<br>`PROJECTION_LOSS` (`peer-virt`) | `sources.manifests` (root name) or explicit `cwd` (directory-derived name)<br>`strict: false` | peer virtualization | ⚠️ |
+| `npm-4` | `NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)<br>`PROJECTION_LOSS` (`peer-virt`) | `sources.manifests` (root name) or explicit `cwd` (directory-derived name)<br>`strict: false` | peer virtualization | ⚠️ |
 | `yarn-classic` | `YARN_CLASSIC_NO_MANIFESTS`<br>`PROJECTION_LOSS` (`workspace-metadata`, `peer-virt`, `patch`, `tarballs`) | `sources.manifests` (for `dev`)<br>`strict: false` | `peer` edges — no field in the target; workspace metadata; peer virtualization; the patch recipe; tarball payload metadata | ⚠️ |
 | `yarn-berry-v4` | `ENRICH_REQUIRED`<br>`PROJECTION_LOSS` (`peer-virt`, `tarballs`, `workspace-rekey`) | `sources.artifacts` (Berry checksum)<br>`strict: false` | peer virtualization; tarball payload metadata; workspace node ids — rekeyed to the target's scheme, graph preserved | ⚠️ |
 | `yarn-berry-v5` | `ENRICH_REQUIRED`<br>`PROJECTION_LOSS` (`peer-virt`, `tarballs`, `workspace-rekey`) | `sources.artifacts` (Berry checksum)<br>`strict: false` | peer virtualization; tarball payload metadata; workspace node ids — rekeyed to the target's scheme, graph preserved | ⚠️ |
@@ -403,9 +415,9 @@ two disagree, these rows are the stricter and the more truthful.
 | To | Expected diagnostic | Add to the call | What the target drops | |
 | --- | --- | --- | --- | :-: |
 | `npm-1` | `PROJECTION_LOSS` (`edges`, `peer-virt`, `patch`, `tarballs`) | `strict: false` | unkeyable dependency edges; peer virtualization; the patch recipe; tarball payload metadata | ⚠️ |
-| `npm-2` | `PROJECTION_LOSS` (`peer-virt`) | `strict: false` | peer virtualization | ⚠️ |
-| `npm-3` | `PROJECTION_LOSS` (`peer-virt`) | `strict: false` | peer virtualization | ⚠️ |
-| `npm-4` | `PROJECTION_LOSS` (`peer-virt`) | `strict: false` | peer virtualization | ⚠️ |
+| `npm-2` | `NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)<br>`PROJECTION_LOSS` (`peer-virt`) | `sources.manifests` (root name) or explicit `cwd` (directory-derived name)<br>`strict: false` | peer virtualization | ⚠️ |
+| `npm-3` | `NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)<br>`PROJECTION_LOSS` (`peer-virt`) | `sources.manifests` (root name) or explicit `cwd` (directory-derived name)<br>`strict: false` | peer virtualization | ⚠️ |
+| `npm-4` | `NPM_ROOT_NAME_UNKNOWN` / `ENRICH_REQUIRED` (without a name or project root)<br>`PROJECTION_LOSS` (`peer-virt`) | `sources.manifests` (root name) or explicit `cwd` (directory-derived name)<br>`strict: false` | peer virtualization | ⚠️ |
 | `yarn-classic` | `YARN_CLASSIC_NO_MANIFESTS`<br>`PROJECTION_LOSS` (`workspace-metadata`, `peer-virt`, `patch`, `tarballs`) | `sources.manifests` (for `dev`)<br>`strict: false` | `peer` edges — no field in the target; workspace metadata; peer virtualization; the patch recipe; tarball payload metadata | ⚠️ |
 | `yarn-berry-v4` | `ENRICH_REQUIRED`<br>`PROJECTION_LOSS` (`peer-virt`, `tarballs`, `workspace-rekey`) | `sources.artifacts` (Berry checksum)<br>`strict: false` | peer virtualization; tarball payload metadata; workspace node ids — rekeyed to the target's scheme, graph preserved | ⚠️ |
 | `yarn-berry-v5` | `ENRICH_REQUIRED`<br>`PROJECTION_LOSS` (`peer-virt`, `tarballs`, `workspace-rekey`) | `sources.artifacts` (Berry checksum)<br>`strict: false` | peer virtualization; tarball payload metadata; workspace node ids — rekeyed to the target's scheme, graph preserved | ⚠️ |

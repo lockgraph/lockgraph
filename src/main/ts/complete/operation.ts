@@ -24,6 +24,10 @@ import {
 import type { CompletionBudget } from './backtrack.ts'
 import { targetRequestOf } from '../completeness/targets.ts'
 import {
+  materializeYarnBerryPluginCompat,
+  yarnBerryPluginCompatRegistry,
+} from '../enrich/yarn-berry-plugin-compat.ts'
+import {
   descriptorBindingsForTarget,
   packageVariantBindingsForTarget,
 } from './descriptor-bindings.ts'
@@ -180,8 +184,8 @@ export async function complete(
   graph: Graph,
   options: CompleteOptions,
 ): Promise<CompleteResult> {
-  const registry = operationRegistry(graph, options)
   const target = targetRequestOf(options.target)
+  const registry = yarnBerryPluginCompatRegistry(operationRegistry(graph, options), target, graph)
   const result = await completeTransitives(graph, registry, {
     ...(options.seed === undefined ? {} : {
       seed: {
@@ -196,9 +200,11 @@ export async function complete(
     onUnevaluable: options.onUnevaluable,
     budget: options.budget,
     descriptorBindings: descriptorBindingsForTarget(graph, target.format),
+    descriptorKeyed: target.format === 'yarn-classic' || target.format.startsWith('yarn-berry-'),
     packageVariants: packageVariantBindingsForTarget(graph, target.format),
   })
-  let completed = result.graph
+  const compat = materializeYarnBerryPluginCompat(result.graph, target)
+  let completed = compat.graph
   const diagnostics = [...result.unresolved]
   let removed: readonly NodeId[] = []
 
@@ -215,8 +221,12 @@ export async function complete(
   return Object.freeze({
     graph: completed,
     diagnostics: Object.freeze(diagnostics),
-    added: Object.freeze([...result.added]),
-    wired: Object.freeze([...result.wired]),
+    added: Object.freeze([...result.added, ...compat.added]),
+    wired: Object.freeze([
+      ...result.wired.filter(edge => !compat.unwired.some(removed =>
+        removed.src === edge.src && removed.dst === edge.dst && removed.kind === edge.kind)),
+      ...compat.wired,
+    ]),
     removed: Object.freeze([...removed]),
   })
 }

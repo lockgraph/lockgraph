@@ -7,11 +7,13 @@ import { removeDependency } from '../../main/ts/modify/remove-dependency.ts'
 import { replaceVersion } from '../../main/ts/modify/replace-version.ts'
 import { frozenRegistry } from '../../main/ts/registry/frozen.ts'
 import { canonicalHashOfBytes } from '../../main/ts/recipe/patch.ts'
+import { sourceDiscriminatorOf } from '../../main/ts/recipe/resolution.ts'
 import { addEdge, addPackage, graphOf } from './_modify-test-utils.ts'
 
 const SRI =
   'sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=='
 const PATCH = '--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-old\n+new\n'
+const CDN_SOURCE = sourceDiscriminatorOf({ type: 'tarball', url: 'https://cdn.example.test/dep-1.0.0.tgz' })!
 
 function tarballKeys(graph: ReturnType<typeof graphOf>): string[] {
   return [...graph.tarballs()].map(([key]) => key)
@@ -39,10 +41,12 @@ describe('modifier orphan tarball GC', () => {
       const root = addPackage(builder, { name: '.', version: '0.0.0', workspacePath: '' })
       const old = addPackage(builder, {
         name: 'dep', version: '1.0.0',
+        source: CDN_SOURCE,
         tarball: 'https://cdn.example.test/dep-1.0.0.tgz',
       })
       addPackage(builder, {
         name: 'dep', version: '1.1.0',
+        source: CDN_SOURCE,
         tarball: 'https://cdn.example.test/dep-1.1.0.tgz',
       })
       addEdge(builder, root, old, 'dep', '^1.0.0')
@@ -54,8 +58,8 @@ describe('modifier orphan tarball GC', () => {
       '1.1.0',
       { registry: frozenRegistry(graph) },
     )
-    expect(tarballKeys(result.graph)).not.toContain('dep@1.0.0')
-    expect(tarballKeys(result.graph)).toContain('dep@1.1.0')
+    expect(tarballKeys(result.graph)).not.toContain(`dep@1.0.0+src=${CDN_SOURCE}`)
+    expect(tarballKeys(result.graph)).toContain(`dep@1.1.0+src=${CDN_SOURCE}`)
     expectStrictPnpm(result.graph)
   })
 
@@ -107,18 +111,20 @@ describe('modifier orphan tarball GC', () => {
       const root = addPackage(builder, { name: '.', version: '0.0.0', workspacePath: '' })
       const old = addPackage(builder, {
         name: 'dep', version: '1.0.0',
+        source: CDN_SOURCE,
         tarball: 'https://cdn.example.test/dep-1.0.0.tgz',
       })
       addPackage(builder, {
         name: 'dep', version: '1.1.0',
+        source: CDN_SOURCE,
         tarball: 'https://cdn.example.test/dep-1.1.0.tgz',
       })
       addEdge(builder, root, old, 'dep', '^1.0.0')
     })
 
     const result = await pinOverride(graph, 'dep', '1.1.0', { registry: frozenRegistry(graph) })
-    expect(tarballKeys(result.graph)).not.toContain('dep@1.0.0')
-    expect(tarballKeys(result.graph)).toContain('dep@1.1.0')
+    expect(tarballKeys(result.graph)).not.toContain(`dep@1.0.0+src=${CDN_SOURCE}`)
+    expect(tarballKeys(result.graph)).toContain(`dep@1.1.0+src=${CDN_SOURCE}`)
     expectStrictPnpm(result.graph)
   })
 

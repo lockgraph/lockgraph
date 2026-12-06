@@ -138,7 +138,7 @@ Checksum presence is therefore a row-owned policy. It is not correct to copy
 the `fsevents` bare-patch rule to every builtin patch, or to synthesize a cache
 checksum from registry SRI.
 
-### 2.4 Dependent routing
+### 2.4 Dependent routing and fresh versions
 
 Yarn rewrites a dependent's descriptor for a builtin-compat package into the
 matching `patch:` descriptor, so every dependent installs the derived patch
@@ -149,17 +149,49 @@ variant for a version, a dependent's descriptor binds to that variant, both when
 it reuses an existing entry-key descriptor and when it resolves the version
 afresh.
 
-A version with no variant in the graph and no evidence-backed profile (§2.2) is
-emitted as a plain registry entry. Yarn adds the derived patch entry on the next
-install, so that output is not yet canonical.
-
 > **Measured** · Yarn 3.5.1 · 2026-09-29 · a real project lock: after `rollup`
 > 2.79.1 → 2.80.0 and completion, the new `rollup`'s `fsevents ~2.3.2` edge binds
 > to the existing `fsevents@2.3.3` compat variant, and a plain `yarn install`
-> changes only an expected checksum line. A completion that adds `typescript@5.6.2`
-> with no variant in the lock is rewritten by a plain `yarn install`, which adds
-> `typescript@patch:typescript@5.6.2#~builtin<compat/typescript>` with locator
-> hash `77c9e2`.
+> changes only an expected checksum line.
+
+**Fresh versions.** Plugin-compat selects by package identity, not by what the
+lock already holds. A fresh `typescript` gets a variant even in a lock that has no
+compat entry at all, and a `resolutions` pin of the plain version does not turn
+it off. A lock that carries only the plain entry fails `--immutable` (YN0028),
+and a plain install writes the variant back.
+
+| Producer | Lock generation / cacheKey | Descriptor marker / inner spelling | Locator hash | Plain-only `--immutable` | Plain install |
+| --- | --- | --- | --- | --- | --- |
+| Yarn 3.5.1 | 6 / `8c0` | `~builtin` / bare | `77c9e2` | YN0028 | restores the variant |
+| Yarn 3.8.7 | 6 / `8c0` | `~builtin` / bare | `8c6c40` | YN0028 | restores the variant |
+| Yarn 4.14.1 | 9 / `10c0` | `optional!builtin` / `npm%3A`-encoded | `8c6c40` | YN0028 | restores the variant |
+
+> **Measured** · Yarn 3.5.1, 3.8.7, 4.14.1 · 2026-10-22 · a project with no
+> dependencies, then a fresh `typescript@5.6.2` (real tarball, node-modules
+> linker, scripts disabled, compression 0). Every resolution locator encodes the
+> inner `npm:` protocol; Yarn 3 spells the descriptor bare. The 4.14.1 patch
+> checksum equals the §2.2 row.
+
+lockgraph therefore never leaves a fresh compat package plain on a Yarn Berry
+target. When an exact §2.2 row covers the producer, lock generation, cache key,
+package and version, the variant is synthesized with its row-owned checksum and
+injected dependencies, and dependents route to it. Otherwise strict projection
+refuses with `COMPLETENESS_TARGET_COMPATIBILITY_OVERLAY_REQUIRED` (deferral class
+`ENRICH_REQUIRED`), naming the package, the version and the missing profile, and
+non-strict output emits the plain entry with that diagnostic as a warning. The
+3.x hashes above show that a variant is required; they are not synthesis rows.
+
+**Producer of record.** A lock is its producer's output. A package carried
+verbatim from the parsed lock, with name, version and both resolution carriers
+unchanged, keeps the source producer's policy when the emission targets that same
+producer. That includes the absence of a variant, and it holds even when the graph
+was mutated elsewhere. Yarn 2-era locks (generations 4 and 5) carry plain
+`fsevents` 1.2.x/2.1.2, `resolve` 1.1.7/1.15.x/2.0.0-next.3 and TypeScript
+3.7–3.9 with no variant. A package that lockgraph added or re-versioned must
+satisfy the target producer. So must every package when the emission targets a
+different producer: another lock generation, or an explicit producer version that
+differs from the source's. Provenance does not survive removal: a package removed
+and added again counts as new.
 
 ## 3. Source-derived `node-gyp` edges
 
@@ -226,10 +258,11 @@ The operation is atomic, deterministic, idempotent, and receipted as a
 
 ### 4.1 Public orchestration boundary
 
-The `enrich()` facade is the public entry that owns this order-sensitive
-pipeline. The separately exported `completeTransitives` and `refurbish`
-functions remain useful primitives, but composing them directly bypasses both
-the target-scoped registry view and the post-completion materializer. Such a
+The public `complete` and the `enrich()` facade own this order-sensitive
+pipeline: both run completion through the target-scoped registry view and then
+the post-completion materializer. The separately exported `completeTransitives`
+and `refurbish` functions remain useful primitives, but composing them directly
+bypasses both. Such a
 graph is correct as parsed and may contain a freshly completed registry base,
 yet it is incomplete for a profiled Berry target because the injected
 dependency and derived sibling were never created.

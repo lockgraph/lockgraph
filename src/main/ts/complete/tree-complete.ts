@@ -20,6 +20,7 @@ import {
   type TarballKeyInputs,
   type TarballPayload,
 } from '../graph.ts'
+import semver from 'semver'
 import type { Packument, PackumentVersion, RegistryAdapter } from '../registry/types.ts'
 import {
   dependencyDeclarationsOfPackumentVersion,
@@ -29,6 +30,7 @@ import {
 import { bestExistingSatisfying, resolveFindUp } from './find-up.ts'
 import { overrideTargetFor } from '../recipe/descriptor-resolve.ts'
 import {
+  completionDescriptorResolutionShared,
   completionEdgeResolved,
   completionNoCandidate,
   completionNodeAdded,
@@ -124,6 +126,9 @@ export interface CompletionOptions {
    * lockfiles may retain such descriptors in compound keys; they remain pinned
    * and must win before range resolution. */
   descriptorBindings?: readonly DescriptorBinding[]
+  /** The target emits one resolution per descriptor, including descriptors
+   * reconstructed from already-wired edges after an explicit forced edit. */
+  descriptorKeyed?: boolean
   /** Producer-authored install targets for package-manager compatibility
    * overlays (for example Yarn Berry builtin patches). */
   packageVariants?: readonly PackageVariantBinding[]
@@ -142,6 +147,8 @@ interface CompletionContext {
   readonly wired: EdgeTriple[]
   readonly unresolved: Diagnostic[]
   readonly descriptorResolution: Map<string, NodeId>
+  readonly nativeDescriptorKeys: ReadonlySet<string>
+  readonly descriptorKeyed: boolean
   readonly preferredVariants: Map<NodeId, NodeId>
   readonly packCache: Map<string, Promise<Packument | undefined>>
   readonly frontier: NodeId[]
@@ -156,6 +163,7 @@ interface CompletionDependency {
   readonly kind: EdgeKind
   readonly overrideTo: string | undefined
   readonly effectiveRange: string
+  readonly registryRequest: Readonly<{ name: string; range: string }>
   readonly edgeAttrs: EdgeAttrs
 }
 
@@ -170,6 +178,26 @@ const EMPTY_SEED: CompletionSeed = {
  *  distinct — they ARE different descriptors. */
 function canonicalRange(range: string): string {
   return range.startsWith('npm:') ? range.slice(4) : range
+}
+
+function registryRequestOf(name: string, range: string): Readonly<{ name: string; range: string }> {
+  if (!range.startsWith('npm:')) return { name, range }
+  const spec = canonicalRange(range)
+  const separator = spec.lastIndexOf('@')
+  if (separator > 0) return { name: spec.slice(0, separator), range: spec.slice(separator + 1) }
+  // Opaque tags/protocols may be handled by a target-aware registry overlay
+  // (for example plugin-compat's npm:latest injection); preserve that request.
+  return { name, range: semver.validRange(spec) === null ? range : spec }
+}
+
+/** Reuse by range needs a satisfying version. Native Yarn key identity is a
+ * separate authority: an identical descriptor cannot have two resolutions and
+ * shares the locked resolution with a warning when this predicate is false.
+ * Tags and non-registry protocols have no independently testable semver range. */
+function bindingSatisfies(node: Node, dependency: CompletionDependency): boolean {
+  const { name, range } = dependency.registryRequest
+  if (semver.validRange(range) === null) return true
+  return node.name === name && semver.satisfies(node.version, range)
 }
 
 /** Identity key for a descriptor (`name@range`), protocol-normalized. A berry
@@ -314,6 +342,10 @@ function completionContext(
       options.descriptorBindings,
       preferredVariants,
     ),
+    nativeDescriptorKeys: new Set((options.descriptorBindings ?? [])
+      .filter(binding => graph.getNode(binding.nodeId) !== undefined)
+      .map(binding => descriptorKey(binding.name, binding.range))),
+    descriptorKeyed: options.descriptorKeyed === true,
     preferredVariants,
     packCache: new Map(),
     frontier: [],
@@ -328,6 +360,7 @@ function completionDependency(
   const overrideTo = context.overrides.length > 0
     ? overrideTargetFor(depName, depRange, [node.name], context.overrides)
     : undefined
+  const effectiveRange = overrideTo ?? depRange
   return {
     nodeId: node.id,
     nodeName: node.name,
@@ -335,7 +368,8 @@ function completionDependency(
     depRange,
     kind,
     overrideTo,
-    effectiveRange: overrideTo ?? depRange,
+    effectiveRange,
+    registryRequest: registryRequestOf(depName, effectiveRange),
     // The edge retains the declared range for npm/pnpm while the override pin
     // becomes the yarn descriptor key (EdgeAttrs.overrideRange).
     edgeAttrs: overrideTo === undefined
@@ -368,12 +402,22 @@ function reuseBoundDescriptor(
   dependency: CompletionDependency,
 ): boolean {
   if (dependency.kind === 'peer') return false
-  const boundId = context.descriptorResolution.get(descriptorKey(
+  const key = descriptorKey(
     dependency.depName,
     dependency.effectiveRange,
-  ))
+  )
+  const boundId = context.descriptorResolution.get(key)
   if (boundId === undefined || boundId === dependency.nodeId
     || context.currentGraph.getNode(boundId) === undefined) return false
+  const target = context.currentGraph.getNode(boundId)!
+  const satisfies = bindingSatisfies(target, dependency)
+  if (!satisfies && !context.descriptorKeyed && !context.nativeDescriptorKeys.has(key)) return false
+  const shared = satisfies ? undefined : completionDescriptorResolutionShared(
+    dependency.nodeId,
+    `${dependency.depName}@${dependency.effectiveRange}`,
+    boundId,
+    target.version,
+  )
 
   const triple: EdgeTriple = {
     src: dependency.nodeId,
@@ -381,7 +425,6 @@ function reuseBoundDescriptor(
     kind: dependency.kind,
   }
   const resolved = completionEdgeResolved(triple)
-  const target = context.currentGraph.getNode(boundId)!
   context.currentGraph = context.currentGraph.mutate(m => {
     m.addEdge(
       dependency.nodeId,
@@ -390,9 +433,11 @@ function reuseBoundDescriptor(
       canonicalCompletionEdgeAttrs(dependency, target.name),
     )
     m.diagnostic(resolved)
+    if (shared !== undefined) m.diagnostic(shared)
   }).graph
   context.wired.push(triple)
   emit(context, resolved)
+  if (shared !== undefined) emit(context, shared)
   if (!context.visited.has(boundId)) pushFrontier(context, boundId)
   return true
 }
@@ -405,12 +450,14 @@ function reuseFindUp(
   const resolvedId = resolveFindUp(
     context.currentGraph,
     dependency.nodeId,
-    dependency.depName,
-    dependency.depRange,
+    dependency.registryRequest.name,
+    dependency.registryRequest.range,
     dependency.kind,
   )
   if (resolvedId === undefined) return false
   const targetId = preferredTargetId(context, resolvedId)
+  const target = context.currentGraph.getNode(targetId)!
+  if (!bindingSatisfies(target, dependency)) return false
 
   // Peer wiring requires re-keying the consumer's peerContext, which remains a
   // recipe-layer operation rather than a completion-side synthesis.
@@ -429,7 +476,6 @@ function reuseFindUp(
     kind: dependency.kind,
   }
   const resolved = completionEdgeResolved(triple)
-  const target = context.currentGraph.getNode(targetId)!
   context.currentGraph = context.currentGraph.mutate(m => {
     m.addEdge(
       dependency.nodeId,
@@ -457,12 +503,14 @@ function reuseProjectWide(
     || dependency.kind === 'peer') return false
   const resolvedId = bestExistingSatisfying(
     context.currentGraph,
-    dependency.depName,
-    dependency.depRange,
+    dependency.registryRequest.name,
+    dependency.registryRequest.range,
   )
   if (resolvedId === undefined) return false
   const reuseId = preferredTargetId(context, resolvedId)
   if (reuseId === dependency.nodeId) return false
+  const target = context.currentGraph.getNode(reuseId)!
+  if (!bindingSatisfies(target, dependency)) return false
 
   const triple: EdgeTriple = {
     src: dependency.nodeId,
@@ -470,7 +518,6 @@ function reuseProjectWide(
     kind: dependency.kind,
   }
   const resolved = completionEdgeResolved(triple)
-  const target = context.currentGraph.getNode(reuseId)!
   context.currentGraph = context.currentGraph.mutate(m => {
     m.addEdge(
       dependency.nodeId,
@@ -498,8 +545,8 @@ async function resolveDependency(
   if (context.constraints.length > 0 && dependency.kind !== 'peer') {
     const selection = await selectConstrained(
       context.registry,
-      dependency.depName,
-      dependency.effectiveRange,
+      dependency.registryRequest.name,
+      dependency.registryRequest.range,
       context.constraints,
       context.onUnevaluable,
     )
@@ -544,7 +591,7 @@ async function resolveDependency(
       return undefined
     }
   } else {
-    resolved = await context.registry.resolve(dependency.depName, dependency.effectiveRange)
+    resolved = await context.registry.resolve(dependency.registryRequest.name, dependency.registryRequest.range)
   }
   if (resolved !== undefined) return resolved
 
@@ -699,7 +746,7 @@ function descriptorResolutionsOf(
       const dst = graph.getNode(edge.dst)
       if (dst !== undefined) {
         resolutions.set(
-          descriptorKey(dst.name, range),
+          descriptorKey(edge.attrs?.alias ?? dst.name, range),
           preferredVariants.get(edge.dst) ?? edge.dst,
         )
       }

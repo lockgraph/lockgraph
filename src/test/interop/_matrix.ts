@@ -136,6 +136,8 @@ export type ReentrancyClass = 'lossless-reentrant' | 'one-way-lossy' | 'asymmetr
 export type ConversionContract = {
   from: FormatId
   to: FormatId
+  /** Root-only native placeholders may change; real identity and all other fields may not. */
+  rootIdentity?: 'format-native-placeholders'
   unsupportedReason?: string
   preserved: PreservedFeature[]
   lost: LossEntry[]
@@ -3567,15 +3569,29 @@ const RAW_CONTRACTS: ConversionContract[] = [
   ...DENO_INTRA_CONTRACTS,
 ]
 
-// Native Yarn writes every non-Berry workspace root with the producer sentinel
-// `0.0.0-use.local`. That is not optional formatting: the exact v4-v10
-// producers require it for immutable installs. Model the resulting boundary
-// honestly for every non-Berry -> Berry contract instead of allowing individual
-// matrix cells to keep promising the pre-native root identity.
-//
-// Every non-Berry source keeps its own manifest/path-derived root version, so
-// the sentinel changes the root NodeId and subsumes the id-keyed graph features
-// below.
+// Named/directory-keyed pnpm importer convergence is still item12. Keep only
+// that remaining boundary, not Berry's now-canonical no-version placeholder.
+// This is not a blanket workspace-rekey loss:
+// the comparison maps only the root, only after checking every real name /
+// version and every non-identity root field. Non-root comparison is unchanged.
+const withNativeRootPlaceholders = (contract: ConversionContract): ConversionContract => {
+  if (contract.unsupportedReason !== undefined
+    || !contract.from.startsWith('pnpm-')
+    || !(contract.to.startsWith('npm-') || contract.to.startsWith('bun-text'))) return contract
+  return { ...contract, rootIdentity: 'format-native-placeholders' }
+}
+
+// Native Yarn writes every workspace with the producer sentinel
+// `0.0.0-use.local`; the exact v4-v10 producers require it for immutable
+// installs. The Berry parser reads the root's sentinel back as the canonical
+// no-version placeholder, so a versionless root survives. Two rekeys remain:
+//   - a root with a real manifest version (npm, Bun, Deno with manifests)
+//     reparses without it, because the lock does not record it;
+//   - every non-root workspace member reparses as `<name>@0.0.0-use.local`.
+// Either rekey changes a NodeId and so subsumes nodes, edges, edge-kinds and
+// workspace-membership in the id-keyed comparator. Declare that boundary for
+// every non-Berry -> Berry contract instead of letting each cell promise the
+// source's workspace identities.
 const withNativeBerryWorkspaceBoundary = (
   contract: ConversionContract,
 ): ConversionContract => {
@@ -3595,7 +3611,7 @@ const withNativeBerryWorkspaceBoundary = (
     feature: 'workspace-rekey',
     diagnostic: `INTEROP_${fromCode(contract.from)}_TO_${fromCode(contract.to)}_WORKSPACE_REKEY`,
     severity: 'warning',
-    rationale: `${contract.to} native lockfiles require the root version sentinel \`0.0.0-use.local\`; the ${contract.from} manifest/path-version root is rekeyed to that producer identity, subsuming nodes, edges, edge-kinds, and workspace-membership in the id-keyed comparator`,
+    rationale: `${contract.to} native lockfiles spell every workspace version as the sentinel \`0.0.0-use.local\`; a ${contract.from} root with a real version and every non-root workspace member are rekeyed on reparse, subsuming nodes, edges, edge-kinds, and workspace-membership in the id-keyed comparator`,
   }
 
   return {
@@ -3722,6 +3738,7 @@ export const CONTRACTS: ConversionContract[] = [
   ...bunGenerationMirror(RAW_CONTRACTS),
   ...BUN_GENERATION_PAIRS,
 ]
+  .map(withNativeRootPlaceholders)
   .map(withNativeBerryWorkspaceBoundary)
   .map(withUndeterminedBerryRegistryBoundary)
   .map(contract =>

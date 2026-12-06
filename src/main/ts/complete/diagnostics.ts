@@ -15,6 +15,7 @@ export type CompletionDiagnosticCode =
   | 'COMPLETION_PEER_CONTEXT_INCOMPLETE'
   | 'COMPLETION_NO_CANDIDATE'
   | 'COMPLETION_OVERRIDE_CONSTRAINT_CONFLICT'
+  | 'COMPLETION_DESCRIPTOR_RESOLUTION_SHARED'
 
 export interface CompletionDiagnostic extends Diagnostic {
   code: CompletionDiagnosticCode
@@ -46,6 +47,21 @@ export function completionEdgeResolved(triple: EdgeTriple): CompletionDiagnostic
     severity: 'info',
     subject:  triple,
     message:  `wired ${triple.src} →${triple.kind} ${triple.dst} via find-up reuse`,
+  }
+}
+
+export function completionDescriptorResolutionShared(
+  consumer: NodeId,
+  descriptor: string,
+  resolution: NodeId,
+  version: string,
+): CompletionDiagnostic {
+  return {
+    code: 'COMPLETION_DESCRIPTOR_RESOLUTION_SHARED',
+    severity: 'warning',
+    subject: consumer,
+    message: `consumer ${consumer} shares ${descriptor} with its existing resolution ${resolution} at ${version}, outside the requested range; a plain install may re-resolve the undeclared force`,
+    data: { descriptor, resolution, version },
   }
 }
 

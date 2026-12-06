@@ -67,11 +67,11 @@ describe('yarn-berry: catalog: protocol resolves to an edge (Rung 3.6)', () => {
     const g = parse('yarn-berry-v8', LOCK)
 
     // both workspaces' `vitest: "catalog:"` resolve to the single vitest entry.
-    expect(g.out('root@0.0.0-use.local').some(e => e.dst === 'vitest@4.1.5')).toBe(true)
+    expect(g.out('root@0.0.0').some(e => e.dst === 'vitest@4.1.5')).toBe(true)
     expect(g.out('app@0.0.0-use.local').some(e => e.dst === 'vitest@4.1.5')).toBe(true)
     expect(g.in('vitest@4.1.5').length).toBe(2)
     // a NAMED catalog (`catalog:tools`) binds the same way.
-    expect(g.out('root@0.0.0-use.local').some(e => e.dst === 'eslint@9.20.0')).toBe(true)
+    expect(g.out('root@0.0.0').some(e => e.dst === 'eslint@9.20.0')).toBe(true)
   })
 
   it('keeps the cataloged subtree under an unseeded GC (was cascaded away)', () => {
