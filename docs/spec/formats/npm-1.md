@@ -150,9 +150,12 @@ Mostly self-contained: the lockfile encodes the full hoisted tree.
   mirror locks (77 parsed, zero mirror-specific seal failures), and a real
   taobao-authored npm-1 lock is round-tripped before npm verifies the emitted
   bytes with `npm ci`. This proves that npm accepts our emitted bytes, not that
-  npm would author the same full file: the source lock omits neutral root fields
-  that the emitter adds, so the oracle pins its authored dependency carrier and
-  exact URLs rather than claiming full-file byte identity.
+  npm would author the same full file, so the oracle pins the authored
+  dependency carrier and exact URLs.
+- Same-format replay writes back exactly the root `name` and `version` the
+  source recorded. A source without them (npm 5/6 writes none for a project
+  whose manifest has none) replays without them; the canonical root
+  placeholders `.` and `0.0.0` never reach the output.
 - **Emitted in `json-stringify-nice` key order** — the same serialiser arborist
   uses for v2/v3 (npm's `swKeyOrder` was designed to match npm 5/6's historical
   order). Key order is therefore a property of the format, not of the writer:

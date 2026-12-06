@@ -783,6 +783,10 @@ function createNpm1StringifyContext(
   const projected = sidecar === undefined && rootNode !== undefined
     ? rootManifestIdentity(graph, rootNode)
     : undefined
+  // Replay writes back exactly the root fields the source recorded: an absent
+  // `name` or `version` stays absent rather than taking the canonical `.` or
+  // `0.0.0` placeholder of the root node.
+  const recorded = sidecar?.rootMeta
   return {
     graph,
     sidecar,
@@ -793,8 +797,10 @@ function createNpm1StringifyContext(
     warnedWorkspaces: new Set<string>(),
     emittableIds: new Set<string>(),
     rootNode,
-    rootName: sidecar?.rootMeta?.name ?? (projected === undefined ? rootNode?.name ?? '' : projected.name),
-    rootVersion: sidecar?.rootMeta?.version ?? (projected === undefined ? rootNode?.version ?? '0.0.0' : projected.version),
+    rootName: recorded !== undefined ? recorded.name
+      : projected === undefined ? rootNode?.name ?? '' : projected.name,
+    rootVersion: recorded !== undefined ? recorded.version
+      : projected === undefined ? rootNode?.version ?? '0.0.0' : projected.version,
   }
 }
 

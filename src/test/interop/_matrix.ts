@@ -3581,6 +3581,48 @@ const withNativeRootPlaceholders = (contract: ConversionContract): ConversionCon
   return { ...contract, rootIdentity: 'format-native-placeholders' }
 }
 
+// Native Yarn writes every workspace with the producer sentinel
+// `0.0.0-use.local`; the exact v4-v10 producers require it for immutable
+// installs. The Berry parser reads the root's sentinel back as the canonical
+// no-version placeholder, so a versionless root survives. Two rekeys remain:
+//   - a root with a real manifest version (npm, Bun, Deno with manifests)
+//     reparses without it, because the lock does not record it;
+//   - every non-root workspace member reparses as `<name>@0.0.0-use.local`.
+// Either rekey changes a NodeId and so subsumes nodes, edges, edge-kinds and
+// workspace-membership in the id-keyed comparator. Declare that boundary for
+// every non-Berry -> Berry contract instead of letting each cell promise the
+// source's workspace identities.
+const withNativeBerryWorkspaceBoundary = (
+  contract: ConversionContract,
+): ConversionContract => {
+  if (
+    contract.unsupportedReason !== undefined
+    || !contract.to.startsWith('yarn-berry-')
+    || contract.from.startsWith('yarn-berry-')
+  ) return contract
+
+  const dropped: PreservedFeature[] = [
+    'nodes',
+    'edges',
+    'edge-kinds',
+    'workspace-membership',
+  ]
+  const nativeBoundaryLoss: LossEntry = {
+    feature: 'workspace-rekey',
+    diagnostic: `INTEROP_${fromCode(contract.from)}_TO_${fromCode(contract.to)}_WORKSPACE_REKEY`,
+    severity: 'warning',
+    rationale: `${contract.to} native lockfiles spell every workspace version as the sentinel \`0.0.0-use.local\`; a ${contract.from} root with a real version and every non-root workspace member are rekeyed on reparse, subsuming nodes, edges, edge-kinds, and workspace-membership in the id-keyed comparator`,
+  }
+
+  return {
+    ...contract,
+    preserved: contract.preserved.filter(candidate => !dropped.includes(candidate)),
+    lost: contract.lost.some(entry => entry.feature === 'workspace-rekey')
+      ? contract.lost
+      : [...contract.lost, nativeBoundaryLoss],
+  }
+}
+
 // npm and yarn-classic carry an absolute registry URL in the lock. A Berry
 // `npm:` locator deliberately does not: without caller registry/cwd, its
 // reparse is the weaker `{type: 'registry'}` fact. ADR-0041 makes that loss
@@ -3697,6 +3739,7 @@ export const CONTRACTS: ConversionContract[] = [
   ...BUN_GENERATION_PAIRS,
 ]
   .map(withNativeRootPlaceholders)
+  .map(withNativeBerryWorkspaceBoundary)
   .map(withUndeterminedBerryRegistryBoundary)
   .map(contract =>
     crossesOriginClass(contract.from, contract.to)

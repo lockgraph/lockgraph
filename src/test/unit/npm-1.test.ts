@@ -237,6 +237,26 @@ describe('npm-1 — stringify (§A.4 Graph-level roundtrip)', () => {
     expect(Array.from(reparsed.tarballs())).toEqual(Array.from(original.tarballs()))
   })
 
+  it('replays a lock without root name or version byte-identically', () => {
+    const input = JSON.stringify({
+      lockfileVersion: 1,
+      requires: true,
+      dependencies: {
+        ms: {
+          version: '2.1.3',
+          resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz',
+          integrity: 'sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==',
+        },
+      },
+    }, null, 2) + '\n'
+
+    const emitted = stringify(parse(input))
+
+    expect(JSON.parse(emitted)).not.toHaveProperty('name')
+    expect(JSON.parse(emitted)).not.toHaveProperty('version')
+    expect(emitted).toBe(input)
+  })
+
   it('emits well-formed JSON with lockfileVersion: 1', () => {
     const graph = parseFixtureGraph('simple')
     const text = stringify(graph)
