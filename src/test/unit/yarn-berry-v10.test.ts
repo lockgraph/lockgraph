@@ -77,7 +77,7 @@ describe('yarn-berry-v10 — discriminant and isolation', () => {
   })
 
   it('parses with the matching adapter and rejects mismatched lockfileVersion', () => {
-    expect(parseV10(synthesiseFromV9('simple')).getNode('case-simple@0.0.0-use.local')).toBeDefined()
+    expect(parseV10(synthesiseFromV9('simple')).getNode('case-simple@0.0.0')).toBeDefined()
 
     // v9 input → v10 parser must FORMAT_MISMATCH.
     expect(() => parseV10(fixture('simple/yarn-berry-v9.lock'))).toThrow(LockfileError)

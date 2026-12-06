@@ -96,6 +96,7 @@ import {
 import type { Hash, HashOrigin, Integrity } from '../recipe/integrity.ts'
 import type { ResolutionCanonical } from '../recipe/resolution.ts'
 import { LockfileError } from '../api/errors.ts'
+import { recordRootManifestIdentity, rootVersionIsPlaceholder } from './_root-authority.ts'
 
 // === CONSTANTS ==============================================================
 
@@ -351,6 +352,8 @@ interface LockgraphStringifyModel {
   registries: Array<{ type: string; url: string }>
   registryKeys: string[]
   registryIndex: Map<string, number>
+  /** Index of a root whose `0.0.0` stands for a version its source never recorded. */
+  versionPlaceholderIndex: number | undefined
 }
 
 function registryKey(registry: { type: string; url: string }): string {
@@ -366,7 +369,9 @@ function collectStringifyModel(graph: Graph): LockgraphStringifyModel {
   const registryKeys = [...new Set(registries.map(registryKey))].sort(cmpStr)
   const registryIndex = new Map<string, number>()
   for (let index = 0; index < registryKeys.length; index++) registryIndex.set(registryKeys[index]!, index)
-  return { nodes, nodeIndex, payloads, registries, registryKeys, registryIndex }
+  const root = nodes[0]
+  const versionPlaceholderIndex = root !== undefined && rootVersionIsPlaceholder(graph, root) ? 0 : undefined
+  return { nodes, nodeIndex, payloads, registries, registryKeys, registryIndex, versionPlaceholderIndex }
 }
 
 function writeRegistryAndNodeRegions(body: string[], model: LockgraphStringifyModel): void {
@@ -393,6 +398,7 @@ function stringifyNodeRow(model: LockgraphStringifyModel, index: number): string
   if (node.patch !== undefined) columns.push(`patch=${escapeTsv(node.patch)}`)
   if (node.source !== undefined) columns.push(`src=${escapeTsv(node.source)}`)
   if (node.peerContext.length > 0) columns.push(`peer=${escapeTsv(node.peerContext.map(peer => `(${peer})`).join(''))}`)
+  if (model.versionPlaceholderIndex === index) columns.push(`${PLACEHOLDER_SLOT}=version`)
   return columns.join('\t')
 }
 
@@ -622,6 +628,12 @@ function parseNodeRow(line: string, registries: Array<{ type: string; url: strin
   const slots = parseNodeSlots(fields.slice(4))
   const id = serializeNodeId(name, version, slots.peerContext, slots.patch, slots.source)
   const node = assembleNode(id, name, version, slots.peerContext, slots.patch, slots.source, slots.workspacePath)
+  if (slots.versionPlaceholder === true) {
+    if (slots.workspacePath !== '') {
+      throw new LockfileError({ code: 'PARSE_FAILED', message: `lockgraph: placeholder= on a non-root node row: ${fields.join('\t')}` })
+    }
+    recordRootManifestIdentity(node, name === '.' ? {} : { name })
+  }
   const inputs: TarballKeyInputs = { name, version }
   if (slots.patch !== undefined) inputs.patch = slots.patch
   if (slots.source !== undefined) inputs.source = slots.source
@@ -650,7 +662,13 @@ interface ParsedNodeSlots {
   patch?: string
   source?: string
   peerContext: NodeId[]
+  versionPlaceholder?: boolean
 }
+
+// A root's version column can only spell `0.0.0` for "no version recorded"
+// (a Berry `0.0.0-use.local` root), which is indistinguishable from a real
+// manifest version 0.0.0. This root-only slot keeps the two apart.
+const PLACEHOLDER_SLOT = 'placeholder'
 
 function parseNodeSlots(slots: string[]): ParsedNodeSlots {
   const parsed: ParsedNodeSlots = { peerContext: [] }
@@ -669,6 +687,12 @@ function assignNodeSlot(parsed: ParsedNodeSlots, key: string, value: string): vo
   else if (key === 'patch') parsed.patch = value
   else if (key === 'src') parsed.source = value
   else if (key === 'peer') parsed.peerContext = parsePeerContext(value)
+  else if (key === PLACEHOLDER_SLOT) {
+    if (value !== 'version') {
+      throw new LockfileError({ code: 'PARSE_FAILED', message: `lockgraph: unknown placeholder= field: ${value}` })
+    }
+    parsed.versionPlaceholder = true
+  }
 }
 
 function parseEdgeRegion(cursor: LockgraphParseCursor, nodeCount: number): ParsedEdgeRow[] {

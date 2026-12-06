@@ -8,7 +8,7 @@ unknown	fsevents@patch:fsevents@npm%3A2.3.3#optional!builtin<compat/fsevents>::v
 unknown	typescript@patch:typescript@npm%3A6.0.3#optional!builtin<compat/typescript>::version=6.0.3&hash=5786d5
 workspace	-
 N 1029
-prettier	0.0.0-use.local	r3	-	ws=
+prettier	0.0.0	r3	-	ws=	placeholder=version
 @angular/compiler	21.2.15	r0	z10/sha512-083cbfa1fa90865b9c15cd91e4710d2c15e8834034c15bfa3056b180e76f9714b2cdbc0a084d34163a2589dbe6d2ddb8df8779979e5081af4b87e78fa5971ded
 @babel/code-frame	7.0.0	r0	z10/sha512-ac4d13f8678155249e272afe22f84710c2343a863767ab5a7c3a54f0fb5f6f57b192a5cb2a625d4f7f05f33ad806d8b9ab4ce83ba9ec280119e665a8bd48123d
 @babel/code-frame	7.29.7	r0	z10/sha512-84da552e51a55795a50b3589116edb2f9e368a647d266380683775f18effd9acd4521b0246bebd0b049a7f32af1f87b1e8475d3bcb665f876bd04ade8da99697

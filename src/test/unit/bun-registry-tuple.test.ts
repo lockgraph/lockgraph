@@ -39,7 +39,7 @@ describe('Bun cross-format registry tuple authority', () => {
         if (!elided) {
           const round = parse(output, target)
           const roundNode = [...round.nodes()].find(item => item.name === 'ms')!
-          if (source !== 'pnpm-v9') expect(roundNode.id).toBe(node.id)
+          expect(roundNode.id).toBe(node.id)
           expect(round.tarballOf(roundNode.id)?.resolution).toEqual(before)
         }
       })
@@ -54,13 +54,22 @@ describe('Bun cross-format registry tuple authority', () => {
       expect(output).not.toMatch(/registry\.npmjs|registry\.yarnpkg/)
     })
 
-    it(`${target}: legacy bare custom-source identity reconciliation is scoped to captured pnpm input`, () => {
+    it(`${target}: pnpm source identity survives a portable carrier without a target-only exception`, () => {
       const pnpm = parse(input('pnpm-v9', urls[2]), 'pnpm-v9', { manifests })
       expect(() => stringify(pnpm, target)).not.toThrow()
-      // Carrying the same legacy bare ID in a different source format must
-      // not enable a generic identity-normalization escape hatch.
       const otherSource = parse(stringify(pnpm, 'lockgraph'), 'lockgraph')
-      expect(() => stringify(otherSource, target)).toThrow(expect.objectContaining({ code: 'IRREDUCIBLE_LOSS' }))
+      expect(() => stringify(otherSource, target)).not.toThrow()
+      const node = [...otherSource.nodes()].find(item => item.name === 'ms')!
+      const payload = otherSource.tarballOf(node.id)!
+      // A manually inconsistent bare identity is still not a generic
+      // comparison alias. Keep the positive URL/checksum and remove only its
+      // identity slot: strict conversion must detect the resulting rekey.
+      const bare = otherSource.mutate(mutation => {
+        mutation.replaceNode(node.id, { ...node, id: 'ms@2.1.3', source: undefined })
+        mutation.removeTarball({ name: node.name, version: node.version, source: node.source })
+        mutation.setTarball({ name: node.name, version: node.version }, payload)
+      }).graph
+      expect(() => stringify(bare, target)).toThrow(expect.objectContaining({ code: 'IRREDUCIBLE_LOSS' }))
     })
 
     it(`${target}: native explicit tuple keeps replay bytes and positive resolution`, () => {

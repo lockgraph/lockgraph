@@ -116,6 +116,12 @@ import {
   resolveWorkspaceDirectoryId,
   sortRecord,
   tarballPayloadOf,
+  recordedPnpmSourceOf,
+  indexPnpmSources,
+  withPnpmPeerSources,
+  nativePnpmPeerId,
+  resolvePnpmSourceTarget,
+  recordedPnpmGitKeyIdentity,
 } from './_pnpm-flat-core.ts'
 
 // === CONSTANTS ==============================================================
@@ -213,6 +219,10 @@ export interface PeerEntry { name: string; version: string }
 export interface ParsedPackagesKey { name: string; version: string; peers: PeerEntry[] }
 
 interface PnpmV5NodeSidecar {
+  packageKey?: string
+  nativeName?: string
+  nativeVersion?: string
+  prepare?: boolean
   peerDependencies?: Record<string, string>
   engines?: Record<string, string>
   hasBin?: boolean
@@ -291,6 +301,8 @@ interface PnpmV5StringifyContext {
 }
 
 interface PnpmV5ResolveValidationContext {
+  readonly nativeIds: ReadonlyMap<string, string>
+  readonly nativeKeyById: ReadonlyMap<string, string>
   graph:       Graph
   rootNode:    Node | undefined
   seenIds:     Set<string>
@@ -384,7 +396,7 @@ export function stringify(
   writePnpmV5Overrides(context, out)
   writePnpmV5ImporterLayout(context, nodes.workspace, out)
   writePnpmV5Packages(context, nodes.resolved, out)
-  assertResolveValid(graph, out, context.rootNode, nodes.resolved, context.emitDiagnostic)
+  assertResolveValid(graph, out, context.rootNode, nodes.resolved, context.emitDiagnostic, context.sidecar)
   const merged = mergeUnknownTopLevel(out, context.sidecar?.unknownTopLevel)
   const text = emitYaml(merged, {
     topLevelOrder: context.sidecar?.unknownTopLevel === undefined
@@ -423,7 +435,7 @@ export function optimize(
     seeds: Array.from(graph.roots()),
     compare: cmpStr,
     edgeSeparator: ' ',
-    tarballInputs: node => ({ name: node.name, version: node.version, patch: node.patch }),
+    tarballInputs: node => ({ name: node.name, version: node.version, patch: node.patch, source: node.source }),
     skipMissingTarballs: true,
   })
 
@@ -454,6 +466,13 @@ export function parsePackagesKey(key: string): ParsedPackagesKey | undefined {
   const peeled = peelPeerTail(tail)
   if (peeled === undefined) return undefined
   return { name, version: peeled.version, peers: peeled.peers }
+}
+
+function parsePnpmV5EntryKey(key: string, entry: unknown): ParsedPackagesKey | undefined {
+  const ordinary = parsePackagesKey(key)
+  if (ordinary !== undefined) return ordinary
+  const identity = recordedPnpmGitKeyIdentity(key, entry)
+  return identity === undefined ? undefined : { ...identity, peers: [] }
 }
 
 function assertPnpmV5Version(normalized: string, yaml: YamlMap): void {
@@ -496,8 +515,9 @@ function createPnpmV5ParseContext(yaml: YamlMap, options: PnpmV5ParseOptions): P
 
 // Pass 1: package keys carry the v5 underscore peer context.
 function addPnpmV5PackageNodes(context: PnpmV5ParseContext): void {
+  const sources = indexPnpmSources(context.packagesMap, key => parsePnpmV5EntryKey(key, context.packagesMap[key]))
   for (const pkgKey of Object.keys(context.packagesMap)) {
-    const parsed = parsePackagesKey(pkgKey)
+    const parsed = parsePnpmV5EntryKey(pkgKey, context.packagesMap[pkgKey])
     if (parsed === undefined) {
       context.diagnostics.push({
         code: 'PNPM_BAD_ENTRY',
@@ -508,13 +528,14 @@ function addPnpmV5PackageNodes(context: PnpmV5ParseContext): void {
       continue
     }
     const { name, version: ver, peers } = parsed
-    const peerContext = peers.map(renderPeerContextEntry).sort(cmpStr)
-    const nodeId = serializeNodeId(name, ver, peerContext)
+    const peerContext = withPnpmPeerSources(peers.map(renderPeerContextEntry), sources)
+    const pkgEntry = context.packagesMap[pkgKey]
+    const source = recordedPnpmSourceOf(pkgEntry)
+    const nodeId = serializeNodeId(name, ver, peerContext, undefined, source)
     if (context.seenIds.has(nodeId)) continue
     context.seenIds.add(nodeId)
     context.idByPackagesKey.set(pkgKey, nodeId)
-    const pkgEntry = context.packagesMap[pkgKey]
-    addPackageNode(context, name, ver, peerContext, nodeId, pkgEntry)
+    addPackageNode(context, name, ver, peerContext, nodeId, pkgEntry, source, pkgKey)
     // `resolution: {directory}` — the pnpm `file:<dir>` local-package shape.
     if (isPlainObject(pkgEntry) && isPlainObject(pkgEntry.resolution)
       && typeof pkgEntry.resolution.directory === 'string') {
@@ -677,10 +698,10 @@ function addPnpmV5ResolvedDependency(
   specifier: string | undefined,
 ): void {
   const { parse, importerPath, srcId } = context
-  let targetId = resolveDependencyTarget(parse.seenIds, depName, depValue)
+  let targetId = resolveDependencyTarget(parse.seenIds, depName, depValue, parse.idByPackagesKey)
   let aliasSlot: string | undefined
   if (targetId === undefined) {
-    targetId = resolveAliasedDependencyTarget(parse.seenIds, depValue)
+    targetId = resolveAliasedDependencyTarget(parse.seenIds, depValue, parse.idByPackagesKey)
     if (targetId !== undefined) aliasSlot = depName
   }
   if (targetId === undefined) {
@@ -728,7 +749,7 @@ function addPnpmV5ResolvedTreeEdges(context: PnpmV5ParseContext): void {
   for (const pkgKey of Object.keys(context.packagesMap)) {
     const srcId = context.idByPackagesKey.get(pkgKey)
     if (srcId === undefined) continue
-    const parsed = parsePackagesKey(pkgKey)
+    const parsed = parsePnpmV5EntryKey(pkgKey, context.packagesMap[pkgKey])
     if (parsed === undefined) continue
     const pkgEntry = context.packagesMap[pkgKey]
     if (!isPlainObject(pkgEntry)) continue
@@ -760,6 +781,8 @@ function addPackageNode(
   peerContext: string[],
   nodeId: string,
   pkgEntry: unknown,
+  source?: string,
+  nativeKey?: string,
 ): void {
   const { builder, sidecar, diagnostics } = context
   const node: Node = {
@@ -768,9 +791,17 @@ function addPackageNode(
     version,
     peerContext,
   }
+  if (source !== undefined) node.source = source
   builder.addNode(node)
 
   const nodeSc: PnpmV5NodeSidecar = {}
+  const identity = nativeKey === undefined ? undefined : recordedPnpmGitKeyIdentity(nativeKey, pkgEntry)
+  if (identity !== undefined) {
+    nodeSc.packageKey = nativeKey
+    nodeSc.nativeName = identity.name
+    nodeSc.nativeVersion = identity.version
+    if (isPlainObject(pkgEntry) && typeof pkgEntry.prepare === 'boolean') nodeSc.prepare = pkgEntry.prepare
+  }
   if (isPlainObject(pkgEntry)) {
     if (isPlainObject(pkgEntry.peerDependencies)) {
       nodeSc.peerDependencies = { ...(pkgEntry.peerDependencies as Record<string, string>) }
@@ -796,7 +827,7 @@ function addPackageNode(
     payload.peerDependencies = { ...nodeSc.peerDependencies }
   }
   if (Object.keys(payload).length > 0) {
-    builder.setTarball({ name, version }, payload)
+    builder.setTarball({ name, version, source }, payload)
   }
 }
 
@@ -829,10 +860,10 @@ function addResolvedDependencyEdges(
         addPnpmV5WorkspaceLinkDependency(context, srcId, kind, depName, rawValue)
         continue
       }
-      let targetId = resolveDependencyTarget(seenIds, depName, rawValue)
+      let targetId = resolveDependencyTarget(seenIds, depName, rawValue, context.idByPackagesKey)
       let aliasSlot: string | undefined
       if (targetId === undefined) {
-        const aliased = resolveAliasedDependencyTarget(seenIds, rawValue)
+        const aliased = resolveAliasedDependencyTarget(seenIds, rawValue, context.idByPackagesKey)
         if (aliased !== undefined) {
           targetId = aliased
           aliasSlot = depName
@@ -1003,7 +1034,7 @@ function partitionPnpmV5StringifyNodes(
     }
   }
   workspaceNodes.sort((a, b) => cmpStr(a.workspacePath ?? '', b.workspacePath ?? ''))
-  resolvedNodes.sort((a, b) => cmpStr(packagesKeyForNode(a), packagesKeyForNode(b)))
+  resolvedNodes.sort((a, b) => cmpStr(packagesKeyForNode(a, context.sidecar), packagesKeyForNode(b, context.sidecar)))
   return { workspace: workspaceNodes, resolved: resolvedNodes }
 }
 
@@ -1072,7 +1103,7 @@ function writePnpmV5Packages(
 ): void {
   const packages: YamlMap = {}
   for (const node of resolvedNodes) {
-    const key = packagesKeyForNode(node)
+    const key = packagesKeyForNode(node, context.sidecar)
     packages[key] = buildPackageEntry(context.graph, context.sidecar, node)
   }
   out.packages = packages
@@ -1097,8 +1128,9 @@ function pnpmV5ConsumerBlock(
 function pnpmV5PackageBlock(
   packagesMap: Record<string, unknown> | undefined,
   pkg: Node,
+  nativeKey: string | undefined,
 ): Record<string, unknown> | undefined {
-  const entry = packagesMap?.[packagesKeyForNode(pkg)]
+  const entry = packagesMap?.[nativeKey ?? packagesKeyForNode(pkg)]
   return isPlainObject(entry) ? (entry as Record<string, unknown>) : undefined
 }
 
@@ -1138,8 +1170,8 @@ function validatePnpmV5ResolvedEdge(
   const value = pnpmV5SlotValue(block, blockNames, seg)
   const resolved = value === undefined
     ? undefined
-    : (resolveDependencyTarget(context.seenIds, seg, value)
-      ?? resolveAliasedDependencyTarget(context.seenIds, value))
+    : (resolveDependencyTarget(context.seenIds, seg, value, context.nativeIds)
+      ?? resolveAliasedDependencyTarget(context.seenIds, value, context.nativeIds))
   if (resolved === dst.id) return
   context.onDiagnostic({
     code: 'LAYOUT_RESOLVE_VIOLATION',
@@ -1163,7 +1195,7 @@ function validatePnpmV5Consumer(
   if (!consumerIsImporter && !context.seenIds.has(consumer.id)) return
   const block = consumerIsImporter
     ? pnpmV5ConsumerBlock(out, importersMap, context.rootNode, consumer)
-    : pnpmV5PackageBlock(packagesMap, consumer)
+    : pnpmV5PackageBlock(packagesMap, consumer, context.nativeKeyById.get(consumer.id))
   if (block === undefined) return
   const blockNames = consumerIsImporter ? PNPM_V5_CONSUMER_BLOCKS : PNPM_V5_PACKAGE_BLOCKS
   for (const edge of context.graph.out(consumer.id)) {
@@ -1177,11 +1209,19 @@ function assertResolveValid(
   rootNode: Node | undefined,
   resolvedNodes: readonly Node[],
   onDiagnostic: (d: Diagnostic) => void,
+  sidecar: PnpmV5Sidecar | undefined,
 ): void {
   const seenIds = new Set<string>(resolvedNodes.map(n => n.id))
   const importersMap = isPlainObject(out.importers) ? (out.importers as Record<string, unknown>) : undefined
   const packagesMap = isPlainObject(out.packages) ? (out.packages as Record<string, unknown>) : undefined
-  const context: PnpmV5ResolveValidationContext = { graph, rootNode, seenIds, onDiagnostic }
+  const nativeIds = new Map<string, string>()
+  const nativeKeyById = new Map<string, string>()
+  for (const node of resolvedNodes) {
+    const key = packagesKeyForNode(node, sidecar)
+    nativeIds.set(key, node.id)
+    nativeKeyById.set(node.id, key)
+  }
+  const context: PnpmV5ResolveValidationContext = { graph, rootNode, seenIds, onDiagnostic, nativeIds, nativeKeyById }
   for (const consumer of graph.nodes()) {
     validatePnpmV5Consumer(context, out, importersMap, packagesMap, consumer)
   }
@@ -1212,16 +1252,16 @@ function derivePnpmResolutionFromCanonical(
 function peerTailForNode(node: Node): string {
   if (node.peerContext.length === 0) return ''
   const rendered = node.peerContext
-    .map(p => p.replace('/', '+'))
+    .map(p => nativePnpmPeerId(p).replace('/', '+'))
     .sort(cmpStr)
     .join('+')
   return `_${rendered}`
 }
 
-function packagesKeyForNode(node: Node): string {
+function packagesKeyForNode(node: Node, sidecar?: PnpmV5Sidecar): string {
   // v5: `/<name>/<version>[_<peer>@<v>[+<peer>@<v>…]]` — slash name separator,
   // `+`-joined peer tail.
-  return `/${node.name}/${node.version}${peerTailForNode(node)}`
+  return sidecar?.nodes.get(node.id)?.packageKey ?? `/${node.name}/${node.version}${peerTailForNode(node)}`
 }
 
 function nodeIdToDependencyValue(node: Node): string {
@@ -1387,6 +1427,9 @@ function buildPackageEntry(
   }
 
   const nodeSc = sidecar?.nodes.get(representative.id)
+  if (nodeSc?.nativeName !== undefined) entry.name = nodeSc.nativeName
+  if (nodeSc?.nativeVersion !== undefined) entry.version = nodeSc.nativeVersion
+  if (nodeSc?.prepare !== undefined) entry.prepare = nodeSc.prepare
   if (nodeSc?.engines !== undefined && Object.keys(nodeSc.engines).length > 0) {
     entry.engines = flowMap({ ...nodeSc.engines })
   } else if (tarball?.engines !== undefined && Object.keys(tarball.engines).length > 0) {
@@ -1746,22 +1789,28 @@ export function resolveDependencyTarget(
   seenIds: Set<string>,
   depName: string,
   rawValue: string,
+  nativeIds?: ReadonlyMap<string, string>,
 ): string | undefined {
+  const native = rawValue.startsWith('github.com/') ? nativeIds?.get(rawValue) : undefined
+  if (native?.startsWith(`${depName}@`) === true) return native
   const peeled = peelPeerTail(rawValue)
   if (peeled === undefined) return undefined
   const peerContext = peeled.peers.map(renderPeerContextEntry).sort(cmpStr)
   const candidate = serializeNodeId(depName, peeled.version, peerContext)
-  if (seenIds.has(candidate)) return candidate
+  const exact = resolvePnpmSourceTarget(seenIds, candidate)
+  if (exact !== undefined) return exact
   const bare = `${depName}@${peeled.version}`
-  if (seenIds.has(bare)) return bare
-  return undefined
+  return resolvePnpmSourceTarget(seenIds, bare)
 }
 
 /** pnpm v5 npm-alias variant: rawValue carries `<target>@<version>` rather than a bare version. */
 export function resolveAliasedDependencyTarget(
   seenIds: Set<string>,
   rawValue: string,
+  nativeIds?: ReadonlyMap<string, string>,
 ): string | undefined {
+  const native = rawValue.startsWith('github.com/') ? nativeIds?.get(rawValue) : undefined
+  if (native !== undefined) return native
   if (rawValue.indexOf('@', 1) <= 0) return undefined
   // Split at last `@` to peel target name + version (peer-tail handled
   // independently via peelPeerTail).
@@ -1776,8 +1825,8 @@ export function resolveAliasedDependencyTarget(
   if (peeled === undefined) return undefined
   const peerContext = peeled.peers.map(renderPeerContextEntry).sort(cmpStr)
   const candidate = serializeNodeId(targetName, peeled.version, peerContext)
-  if (seenIds.has(candidate)) return candidate
+  const exact = resolvePnpmSourceTarget(seenIds, candidate)
+  if (exact !== undefined) return exact
   const bare = `${targetName}@${peeled.version}`
-  if (seenIds.has(bare)) return bare
-  return undefined
+  return resolvePnpmSourceTarget(seenIds, bare)
 }

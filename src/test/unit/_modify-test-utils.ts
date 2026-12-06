@@ -66,7 +66,7 @@ export function addPackage(builder: Builder, opts: AddPackageOpts): NodeId {
     || opts.license !== undefined
   ) {
     builder.setTarball(
-      { name: opts.name, version: opts.version, patch: opts.patch },
+      { name: opts.name, version: opts.version, patch: opts.patch, source: opts.source },
       {
         integrity:           opts.integrity === undefined ? undefined : mkIntegrity(opts.integrity),
         engines:             opts.engines,

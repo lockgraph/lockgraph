@@ -320,7 +320,7 @@ function assertNpm1Shape(lf: Npm1Lockfile): void {
 
 function createNpm1ParseContext(lf: Npm1Lockfile, options: Npm1ParseOptions): Npm1ParseContext {
   const builder = newBuilder()
-  const rootName = lf.name ?? ''
+  const rootName = lf.name || '.'
   const rootVersion = lf.version ?? '0.0.0'
   const rootId = `${rootName}@${rootVersion}`
   builder.addNode({

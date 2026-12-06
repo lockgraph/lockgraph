@@ -27,6 +27,7 @@ import {
   type TarballPayload,
 } from '../../main/ts/graph.ts'
 import { LockfileError } from '../../main/ts/api/errors.ts'
+import { parse as publicParse, stringify as publicStringify } from '../../main/ts/index.ts'
 import {
   parse,
   stringify,
@@ -1685,5 +1686,38 @@ describe('parse', () => {
     const seen: string[] = []
     parse(doc, { onDiagnostic: (d) => seen.push(d.code) })
     expect(seen).toContain('SEAL_PUBLISHED_SELF_LINK')
+  })
+})
+
+describe('root version placeholder', () => {
+  const berryNamedRoot = '__metadata:\n  version: 8\n  cacheKey: 10c0\n\n'
+    + '"app@workspace:.":\n  version: 0.0.0-use.local\n  resolution: "app@workspace:."\n'
+    + '  languageName: unknown\n  linkType: soft\n'
+  const rootRow = (text: string) => text.split('\n').find(line => line.startsWith('app\t'))
+
+  it('marks a root whose source recorded no version with placeholder=version', () => {
+    const output = publicStringify(publicParse(berryNamedRoot, 'yarn-berry-v8'), 'lockgraph')
+    expect(rootRow(output)).toBe('app\t0.0.0\tr0\t-\tws=\tplaceholder=version')
+  })
+
+  it('does not mark a root whose 0.0.0 is a real manifest version', () => {
+    const npm = JSON.stringify({ name: 'app', version: '0.0.0', lockfileVersion: 3, requires: true,
+      packages: { '': { name: 'app', version: '0.0.0' } } })
+    expect(rootRow(publicStringify(publicParse(npm, 'npm-3'), 'lockgraph'))).toBe('app\t0.0.0\tr0\t-\tws=')
+  })
+
+  it('keeps a no-version root without a version through a lockgraph round trip', () => {
+    const direct = publicParse(berryNamedRoot, 'yarn-berry-v8')
+    const viaLockgraph = publicParse(publicStringify(direct, 'lockgraph'), 'lockgraph')
+    const npmRoot = (graph: typeof direct) => JSON.parse(publicStringify(graph, 'npm-3', { strict: false }))
+    expect(npmRoot(viaLockgraph)).toEqual(npmRoot(direct))
+    expect(npmRoot(viaLockgraph).packages['']).toEqual({ name: 'app' })
+  })
+
+  it('rejects placeholder= on a non-root row or with an unknown field', () => {
+    const doc = (slots: string) => `@lockgraph 1\nschema 1.0\nR 1\nnpm\t-\nN 1\napp\t0.0.0\tr0\t-${slots}\nE 0\n`
+    expectLockError(() => parse(doc('\tplaceholder=version')), 'PARSE_FAILED', 'placeholder=')
+    expectLockError(() => parse(doc('\tws=\tplaceholder=name')), 'PARSE_FAILED', 'placeholder=')
+    expect(() => parse(doc('\tws=\tplaceholder=version'))).not.toThrow()
   })
 })

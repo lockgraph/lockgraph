@@ -438,7 +438,7 @@ function createBunParseContext(lf: BunTextLockfile, options: BunTextParseOptions
 
   const workspaces = lf.workspaces as Record<string, BunTextWorkspaceManifest>
   const rootManifest = workspaces[''] ?? { name: '' }
-  const rootName = rootManifest.name ?? ''
+  const rootName = rootManifest.name || '.'
   const rootVersion = rootManifest.version ?? '0.0.0'
   const rootId = `${rootName}@${rootVersion}`
   builder.addNode({

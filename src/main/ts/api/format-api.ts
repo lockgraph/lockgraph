@@ -7,7 +7,7 @@ import type {
   PackageMetadataField,
   TarballPayload,
 } from '../graph.ts'
-import { serializeNodeId, toTarballKey } from '../graph.ts'
+import { toTarballKey } from '../graph.ts'
 import { isBunTextFormat } from './format-contract.ts'
 import { LockfileError } from './errors.ts'
 import type {
@@ -31,7 +31,7 @@ import {
   attachParsedMutationLineage,
 } from './mutation-lineage.ts'
 import { getFlatSidecar } from '../formats/_npm-core.ts'
-import { berryWorkspaceName, npmTopLevelRootName, rootManifestIdentity } from '../formats/_root-authority.ts'
+import { npmTopLevelRootName, rootManifestIdentity } from '../formats/_root-authority.ts'
 import { npm4ManifestExtensionFeatureOf } from '../formats/npm-4.ts'
 import {
   getPnpmOverridesCanonical,
@@ -76,7 +76,6 @@ import {
   DEFAULT_NPM_REGISTRY,
   parse as parseResolution,
   registryTarballUrl,
-  sourceDiscriminatorOf,
   stringifyForYarnBerry,
   type ResolutionCanonical,
 } from '../recipe/resolution.ts'
@@ -678,7 +677,7 @@ export interface TargetProjection {
   readonly metadataDrops?: ReadonlyMap<string, ReadonlySet<PackageMetadataField>>
   readonly peerDependencies?: ReadonlyMap<string, Readonly<Record<string, string>>>
   readonly edgeRanges?: ReadonlyMap<string, string>
-  /** Berry renames the workspace root to `<name>@0.0.0-use.local`. */
+  /** Berry's native no-version root reparses to the canonical neutral version. */
   readonly nativeBerryWorkspaceRoot?: boolean
   /** Native root spelling without changing the graph's internal importer identity. */
   readonly nativeRootFormat?: FormatId
@@ -687,8 +686,8 @@ export interface TargetProjection {
 }
 
 /**
- * Native formats spell the workspace root differently. Nodes, edges and roots
- * must agree on that target-only spelling without rewriting the internal graph.
+ * Preserve evidenced manifest/directory projections at native boundaries.
+ * Canonical nameless roots no longer use format-specific identity aliases.
  */
 type RootIdProjection = ReadonlyMap<string, {
   id: string; name: string; version: string; source?: string; tarballKey?: string
@@ -697,32 +696,13 @@ type RootIdProjection = ReadonlyMap<string, {
 function nativeRootIds(graph: Graph, enabled: boolean, format?: FormatId): RootIdProjection {
   const ids = new Map<string, { id: string; name: string; version: string; source?: string; tarballKey?: string }>()
   if (!enabled && format === undefined) return ids
-  const pnpmToBun = format !== undefined && isBunTextFormat(format)
-    && adapterMutationLineageOf(graph)?.sourceFormat.startsWith('pnpm-') === true
   for (const node of graph.nodes()) {
-    // pnpm's native name@version keys do not include a recorded tarball host.
-    // Bun recovers that discriminator from its explicit URL slot. Compare the
-    // same positive URL under the target's identity without mutating either
-    // graph, changing pnpm parse, or suppressing any resolution comparison.
-    if (pnpmToBun && node.workspacePath === undefined) {
-      const resolution = graph.tarballOf(node.id)?.resolution
-      if (resolution?.type === 'tarball') {
-        const source = sourceDiscriminatorOf(resolution)
-        ids.set(node.id, {
-          id: serializeNodeId(node.name, node.version, node.peerContext, node.patch, source),
-          name: node.name, version: node.version,
-          ...(source === undefined ? {} : { source }),
-          tarballKey: toTarballKey({ ...node, source }),
-        })
-      }
-      continue
-    }
     if (node.workspacePath !== '') continue
     const identity = rootManifestIdentity(graph, node)
     const bun = format !== undefined && isBunTextFormat(format)
-    const name = enabled ? berryWorkspaceName(graph, node)
-      : bun || format === 'npm-1' ? identity.name ?? '' : npmTopLevelRootName(graph, node) ?? '.'
-    const version = enabled ? '0.0.0-use.local'
+    const name = enabled || bun || format === 'npm-1'
+      ? identity.name ?? '.' : npmTopLevelRootName(graph, node) ?? '.'
+    const version = enabled ? '0.0.0'
       : format !== undefined && isBunTextFormat(format) ? '0.0.0' : identity.version ?? '0.0.0'
     ids.set(node.id, { id: `${name}@${version}`, name, version,
       ...(node.source === undefined ? {} : { source: node.source }),

@@ -80,7 +80,7 @@ const BERRY_MANIFESTS: Record<string, Manifest> = {
 
 const CSSTYPE_309 = 'csstype@3.0.9'
 const CSSTYPE_2621 = 'csstype@2.6.21'
-const ROOT = 'root@0.0.0-use.local'
+const ROOT = 'root@0.0.0'
 const CONSUMER_A = 'consumer-a@1.0.0'
 const CONSUMER_B = 'consumer-b@1.0.0'
 

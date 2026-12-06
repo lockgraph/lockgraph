@@ -514,11 +514,11 @@ describe('yarn-classic — discriminant and isolation', () => {
     const v9 = fixture('simple/yarn-berry-v9.lock')
 
     expect(parse(classic).getNode('lodash@4.17.21')).toBeDefined()
-    expect(parseV4(v4).getNode('case-simple@0.0.0-use.local')).toBeDefined()
-    expect(parseV5(v5).getNode('case-simple@0.0.0-use.local')).toBeDefined()
-    expect(parseV6(v6).getNode('case-simple@0.0.0-use.local')).toBeDefined()
-    expect(parseV8(v8).getNode('case-simple@0.0.0-use.local')).toBeDefined()
-    expect(parseV9(v9).getNode('case-simple@0.0.0-use.local')).toBeDefined()
+    expect(parseV4(v4).getNode('case-simple@0.0.0')).toBeDefined()
+    expect(parseV5(v5).getNode('case-simple@0.0.0')).toBeDefined()
+    expect(parseV6(v6).getNode('case-simple@0.0.0')).toBeDefined()
+    expect(parseV8(v8).getNode('case-simple@0.0.0')).toBeDefined()
+    expect(parseV9(v9).getNode('case-simple@0.0.0')).toBeDefined()
 
     for (const lock of [v4, v5, v6, v8, v9]) {
       expect(() => parse(lock)).toThrow(LockfileError)

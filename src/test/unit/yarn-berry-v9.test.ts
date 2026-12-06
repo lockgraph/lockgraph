@@ -122,14 +122,14 @@ describe('yarn-berry-v9 — simple fixture', () => {
 
   it('three nodes: workspace + lodash + ms', () => {
     expect([...g.nodes()].map(n => n.id).sort()).toEqual([
-      'case-simple@0.0.0-use.local',
+      'case-simple@0.0.0',
       'lodash@4.17.21',
       'ms@2.1.3',
     ])
   })
 
   it('workspace node carries workspacePath = empty (root)', () => {
-    const ws = g.getNode('case-simple@0.0.0-use.local')
+    const ws = g.getNode('case-simple@0.0.0')
     expect(ws?.workspacePath).toBe('')
     // The `<name>@workspace:<path>` locator is recomposed from workspacePath at
     // stringify — a workspace member is a local project, NOT a downloadable
@@ -139,7 +139,7 @@ describe('yarn-berry-v9 — simple fixture', () => {
   })
 
   it('workspace dep edges to lodash and ms', () => {
-    const out = g.out('case-simple@0.0.0-use.local').map(e => ({ dst: e.dst, kind: e.kind, range: e.attrs?.range }))
+    const out = g.out('case-simple@0.0.0').map(e => ({ dst: e.dst, kind: e.kind, range: e.attrs?.range }))
     expect(out.sort((a, b) => a.dst.localeCompare(b.dst))).toEqual([
       { dst: 'lodash@4.17.21', kind: 'dep', range: '4.17.21' },
       { dst: 'ms@2.1.3',       kind: 'dep', range: '2.1.3'   },
@@ -147,7 +147,7 @@ describe('yarn-berry-v9 — simple fixture', () => {
   })
 
   it('roots() = the workspace node', () => {
-    expect([...g.roots()]).toEqual(['case-simple@0.0.0-use.local'])
+    expect([...g.roots()]).toEqual(['case-simple@0.0.0'])
   })
 
   it('tarball entries carry canonical SRI integrity ()', () => {
@@ -166,7 +166,7 @@ describe('yarn-berry-v9 — peers-basic', () => {
 
   it('all 6 expected nodes present', () => {
     expect([...g.nodes()].map(n => n.id).sort()).toEqual([
-      'case-peers-basic@0.0.0-use.local',
+      'case-peers-basic@0.0.0',
       'js-tokens@4.0.0',
       'loose-envify@1.4.0',
       'react-dom@18.2.0',
@@ -176,7 +176,7 @@ describe('yarn-berry-v9 — peers-basic', () => {
   })
 
   it('workspace deps include react and react-dom', () => {
-    const dsts = g.out('case-peers-basic@0.0.0-use.local').map(e => e.dst).sort()
+    const dsts = g.out('case-peers-basic@0.0.0').map(e => e.dst).sort()
     expect(dsts).toEqual(['react-dom@18.2.0', 'react@18.2.0'])
   })
 
@@ -225,7 +225,7 @@ describe('yarn-berry-v9 — workspaces-basic', () => {
     expect(ws.map(n => `${n.id} @ ${n.workspacePath}`).sort()).toEqual([
       '@case-ws/a@0.0.0-use.local @ packages/a',
       '@case-ws/b@0.0.0-use.local @ packages/b',
-      'case-workspaces-basic@0.0.0-use.local @ ',
+      'case-workspaces-basic@0.0.0 @ ',
     ])
   })
 
@@ -1459,13 +1459,13 @@ describe('yarn-berry-v9 — modify', () => {
   it('roundtrips removeEdge', () => {
     const original = parseFixtureGraph('simple')
     const result = original.mutate(m => {
-      m.removeEdge('case-simple@0.0.0-use.local', 'ms@2.1.3', 'dep')
+      m.removeEdge('case-simple@0.0.0', 'ms@2.1.3', 'dep')
     })
     const reparsed = parse(stringify(result.graph))
 
     expectEmptyGraphDiff(result.graph.diff(reparsed))
     expect(result.applied).toEqual([
-      { kind: 'edge-removed', subject: { src: 'case-simple@0.0.0-use.local', dst: 'ms@2.1.3', kind: 'dep' } },
+      { kind: 'edge-removed', subject: { src: 'case-simple@0.0.0', dst: 'ms@2.1.3', kind: 'dep' } },
     ])
   })
 
@@ -1490,14 +1490,14 @@ describe('yarn-berry-v9 — modify', () => {
   it('roundtrips removeNode', () => {
     const original = parseFixtureGraph('simple')
     const result = original.mutate(m => {
-      m.removeEdge('case-simple@0.0.0-use.local', 'ms@2.1.3', 'dep')
+      m.removeEdge('case-simple@0.0.0', 'ms@2.1.3', 'dep')
       m.removeNode('ms@2.1.3')
     })
     const reparsed = parse(stringify(result.graph))
 
     expectEmptyGraphDiff(result.graph.diff(reparsed))
     expect(result.applied).toEqual([
-      { kind: 'edge-removed', subject: { src: 'case-simple@0.0.0-use.local', dst: 'ms@2.1.3', kind: 'dep' } },
+      { kind: 'edge-removed', subject: { src: 'case-simple@0.0.0', dst: 'ms@2.1.3', kind: 'dep' } },
       { kind: 'node-removed', subject: 'ms@2.1.3' },
     ])
   })

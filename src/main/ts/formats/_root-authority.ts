@@ -3,6 +3,40 @@ import { evidenceOf, internalEvidenceOf } from '../completeness/evidence.ts'
 import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
 import path from 'node:path'
 
+interface ParsedRootIdentity {
+  readonly name: string
+  readonly version: string
+  readonly identity: Readonly<{ name?: string; version?: string }>
+}
+
+// Native no-version sentinels are not positive manifest versions. Keep this
+// parse fact separate from the neutral canonical NodeId, just like adapter
+// state; never infer it merely because a real package's version is 0.0.0.
+const parsedRootIdentities = new WeakMap<Node, ParsedRootIdentity>()
+
+export function recordRootManifestIdentity(
+  node: Node,
+  identity: Readonly<{ name?: string; version?: string }>,
+): void {
+  parsedRootIdentities.set(node, { name: node.name, version: node.version, identity: { ...identity } })
+}
+
+function recordedRootIdentity(graph: Graph, node: Node): ParsedRootIdentity | undefined {
+  const parsedNode = adapterMutationLineageOf(graph)?.parsedSource.getNode(node.id)
+  const recorded = parsedRootIdentities.get(node)
+    ?? (parsedNode === undefined ? undefined : parsedRootIdentities.get(parsedNode))
+  return recorded !== undefined && recorded.name === node.name && recorded.version === node.version
+    ? recorded
+    : undefined
+}
+
+/** The root's version is the neutral placeholder because its source recorded none. */
+export function rootVersionIsPlaceholder(graph: Graph, node: Node): boolean {
+  if (node.workspacePath !== '') return false
+  const recorded = recordedRootIdentity(graph, node)
+  return recorded !== undefined && recorded.identity.version === undefined
+}
+
 /** Project identity is not the canonical placeholder used to key an importer. */
 export function rootManifestIdentity(graph: Graph, node: Node): {
   name?: string
@@ -11,6 +45,13 @@ export function rootManifestIdentity(graph: Graph, node: Node): {
   if (node.workspacePath !== '') return { name: node.name, version: node.version }
   const state = internalEvidenceOf(evidenceOf(graph))
   const manifest = state.repositoryManifests?.manifests['']
+  const recorded = recordedRootIdentity(graph, node)
+  if (recorded !== undefined) {
+    return {
+      name: recorded.identity.name ?? manifest?.name,
+      version: recorded.identity.version ?? manifest?.version,
+    }
+  }
   const nameless = node.name === '.' || node.name === ''
     || (node.name === 'root-workspace-0b6124' && node.version === '0.0.0-use.local')
   const syntheticVersion = node.version === '0.0.0-use.local'

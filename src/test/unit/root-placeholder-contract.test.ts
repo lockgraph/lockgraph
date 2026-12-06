@@ -7,12 +7,20 @@ import { graphSubset } from '../interop/_graph-features.ts'
 import { CONTRACTS, type ConversionContract } from '../interop/_matrix.ts'
 import { rootPlaceholderProjection } from '../interop/_root-placeholders.ts'
 
-const affected = CONTRACTS.filter(contract => contract.rootIdentity !== undefined)
+// Keep the former Berry contract/fixture coverage, now as direct comparisons
+// with NO alias rule. Retiring a projection must not retire its assertions.
+const affected = CONTRACTS.filter(contract => contract.rootIdentity !== undefined || (
+  contract.unsupportedReason === undefined && contract.from.startsWith('yarn-berry-')
+  && (contract.to.startsWith('npm-') || contract.to.startsWith('bun-text'))
+))
 const cases = affected.flatMap(contract => (contract.fixtureSubset ?? []).map(fixture => ({ contract, fixture })))
 const sourceFormat = 'yarn-berry-v9'
 const targetFormat = 'npm-3'
 const contract: ConversionContract = {
   ...CONTRACTS.find(item => item.from === sourceFormat && item.to === targetFormat)!,
+  // Exercise the remaining placeholder validator's negatives explicitly,
+  // without reintroducing it into converged Berry matrix contracts.
+  rootIdentity: 'format-native-placeholders',
   preserved: ['nodes', 'edges', 'edge-kinds', 'tarballs', 'workspace-membership'],
   lost: [], added: [], passthrough: [], reentrancy: 'asymmetric',
 }
@@ -24,7 +32,7 @@ const assertPair = (source: ReturnType<typeof parse>, destination: ReturnType<ty
 describe('interop: explicit root placeholder contract', () => {
   // Covers every contract/fixture used by the fourteen formerly failing files,
   // plus the mirrored Bun generation and remaining declared fixtures.
-  it.each(cases)('$contract.from -> $contract.to / $fixture changes only permitted root fields', ({ contract, fixture }) => {
+  it.each(cases)('$contract.from -> $contract.to / $fixture compares roots under only the declared boundary', ({ contract, fixture }) => {
     const result = convert({ from: contract.from, to: contract.to, source: fixtureLockfile(fixture, contract.from) })
     const projection = rootPlaceholderProjection(result.sourceGraph, result.destinationGraph, contract.rootIdentity)
     expect(projection.valid).toBe(true)
@@ -39,14 +47,15 @@ describe('interop: explicit root placeholder contract', () => {
       if (name !== '.' && name !== '' && name !== 'root-workspace-0b6124') expect(actualName).toBe(name)
       if (version !== '0.0.0' && version !== '0.0.0-use.local') expect(actualVersion).toBe(version)
     }
-    // All existing non-root feature comparisons still run, with exactly one
-    // root-id substitution. No other identity or payload is normalized.
+    // All existing non-root feature comparisons still run. Converged Berry
+    // roots use zero substitutions; only the declared pnpm boundary may rekey.
     expect(graphSubset(result.sourceGraph, result.destinationGraph, contract.preserved, contract.rootIdentity)).toBe(true)
   })
 
-  it('does not apply the root exception without an explicit matrix declaration', () => {
+  it('Berry roots compare directly without a root exception', () => {
     const result = simple()
-    expect(graphSubset(result.sourceGraph, result.destinationGraph, ['nodes'])).toBe(false)
+    expect(graphSubset(result.sourceGraph, result.destinationGraph, ['nodes'])).toBe(true)
+    expect(CONTRACTS.filter(item => item.from.startsWith('yarn-berry-')).every(item => item.rootIdentity === undefined)).toBe(true)
     expect(() => assertPair(result.sourceGraph, result.destinationGraph)).not.toThrow()
   })
 

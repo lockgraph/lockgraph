@@ -53,7 +53,7 @@ import { yarnBerryBuiltinCompatIdentityOfResolution } from '../recipe/yarn-berry
 import { ambiguousResolutionDiagnostic, emitDropped, emitIntegrityIncomplete, patchNormalizedDiagnostic, patchPreferredDiagnostic, recipePeerMetaIncomplete, resolutionPinUnresolvedDiagnostic, unknownResolutionDiagnostic } from '../recipe/diagnostics.ts'
 import { catalogResolve, distTagResolve, overrideTargetFor, patchPreferenceFor, semverResolve, type PatchSibling, type SemverCandidate } from '../recipe/descriptor-resolve.ts'
 import { readInstalledManifest, type InstalledManifestMeta } from '../complete/local-manifest.ts'
-import { berryWorkspaceName } from './_root-authority.ts'
+import { berryWorkspaceName, recordRootManifestIdentity } from './_root-authority.ts'
 
 // === CONSTANTS ==============================================================
 
@@ -320,6 +320,7 @@ interface YarnBerryParsedNodeIdentity {
   readonly effectiveSource: string | undefined
   readonly id: string
   readonly patchResult: ReturnType<typeof extractPatchFingerprint>
+  readonly rootManifestIdentity?: Readonly<{ name?: string; version?: string }>
 }
 
 interface YarnBerryStringifyEntry {
@@ -1095,15 +1096,21 @@ function parseYarnBerryNodeIdentity(
   if (first === undefined) {
     throw new LockfileError({ code: 'PARSE_FAILED', message: `entry ${JSON.stringify(key)} has empty spec` })
   }
-  const version = asString(value['version'])
-  if (version === undefined) {
+  const nativeVersion = asString(value['version'])
+  if (nativeVersion === undefined) {
     throw new LockfileError({ code: 'PARSE_FAILED', message: `entry ${JSON.stringify(key)} missing 'version'` })
   }
 
   const resolution = asString(value['resolution'])
-  const authoritativeName = resolution === undefined
+  const nativeName = resolution === undefined
     ? first.name
     : nameFromResolutionLocator(resolution) ?? first.name
+  const workspaceSpec = workspaceSpecOfEntry(resolution, specs, first)
+  const isRoot = workspaceSpec !== undefined && workspacePathOf(workspaceSpec) === ''
+  const noVersion = isRoot && nativeVersion === '0.0.0-use.local'
+  const nameless = noVersion && nativeName === 'root-workspace-0b6124'
+  const authoritativeName = nameless ? '.' : nativeName
+  const version = noVersion ? '0.0.0' : nativeVersion
   const baseId = serializeNodeId(authoritativeName, version, [])
   const rawPatchResult = resolution === undefined
     ? undefined
@@ -1114,7 +1121,6 @@ function parseYarnBerryNodeIdentity(
     ? sentinelHashOfLocator(resolution)
     : undefined
   const effectivePatch = rawPatchResult?.patch ?? localLocatorPatch
-  const workspaceSpec = workspaceSpecOfEntry(resolution, specs, first)
   const canonicalResolution = resolution !== undefined && workspaceSpec === undefined
     ? parseResolutionRecipe(resolution, {
         sourceKind: 'yarn-berry-locator',
@@ -1140,6 +1146,10 @@ function parseYarnBerryNodeIdentity(
     effectiveSource,
     id,
     patchResult,
+    ...(isRoot ? { rootManifestIdentity: {
+      ...(nameless ? {} : { name: nativeName }),
+      ...(noVersion ? {} : { version: nativeVersion }),
+    } } : {}),
   }
 }
 
@@ -1164,6 +1174,7 @@ function addYarnBerryGraphNode(
   if (effectivePatch !== undefined) node.patch = effectivePatch
   if (effectiveSource !== undefined) node.source = effectiveSource
   if (workspaceSpec !== undefined) node.workspacePath = workspacePathOf(workspaceSpec)
+  if (identity.rootManifestIdentity !== undefined) recordRootManifestIdentity(node, identity.rootManifestIdentity)
   context.builder.addNode(node)
 }
 

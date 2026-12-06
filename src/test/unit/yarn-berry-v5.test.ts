@@ -90,10 +90,10 @@ describe('yarn-berry-v5 — discriminant and isolation', () => {
   })
 
   it('parses with the matching adapter and rejects mismatched lockfileVersion', () => {
-    expect(parseV5(fixture('simple/yarn-berry-v5.lock')).getNode('case-simple@0.0.0-use.local')).toBeDefined()
-    expect(parseV6(fixture('simple/yarn-berry-v6.lock')).getNode('case-simple@0.0.0-use.local')).toBeDefined()
-    expect(parseV8(fixture('simple/yarn-berry-v8.lock')).getNode('case-simple@0.0.0-use.local')).toBeDefined()
-    expect(parseV9(fixture('simple/yarn-berry-v9.lock')).getNode('case-simple@0.0.0-use.local')).toBeDefined()
+    expect(parseV5(fixture('simple/yarn-berry-v5.lock')).getNode('case-simple@0.0.0')).toBeDefined()
+    expect(parseV6(fixture('simple/yarn-berry-v6.lock')).getNode('case-simple@0.0.0')).toBeDefined()
+    expect(parseV8(fixture('simple/yarn-berry-v8.lock')).getNode('case-simple@0.0.0')).toBeDefined()
+    expect(parseV9(fixture('simple/yarn-berry-v9.lock')).getNode('case-simple@0.0.0')).toBeDefined()
 
     for (const lock of [
       '__metadata:\n  version: 4\n',
@@ -190,7 +190,7 @@ describe('yarn-berry-v5 — modify', () => {
   it('roundtrips removeEdge', () => {
     const original = parseFixtureGraph('simple')
     const result = original.mutate(m => {
-      m.removeEdge('case-simple@0.0.0-use.local', 'ms@2.1.3', 'dep')
+      m.removeEdge('case-simple@0.0.0', 'ms@2.1.3', 'dep')
     })
     const reparsed = parseV5(stringifyV5(result.graph))
 
@@ -215,7 +215,7 @@ describe('yarn-berry-v5 — modify', () => {
   it('roundtrips removeNode', () => {
     const original = parseFixtureGraph('simple')
     const result = original.mutate(m => {
-      m.removeEdge('case-simple@0.0.0-use.local', 'ms@2.1.3', 'dep')
+      m.removeEdge('case-simple@0.0.0', 'ms@2.1.3', 'dep')
       m.removeNode('ms@2.1.3')
     })
     const reparsed = parseV5(stringifyV5(result.graph))
