@@ -1,3 +1,8 @@
+## [0.9.1](https://github.com/lockgraph/lockgraph/compare/v0.9.0...v0.9.1) (2026-12-06)
+
+### Fixes & improvements
+* fix: fix berry override range (#48) ([1ac5780](https://github.com/lockgraph/lockgraph/commit/1ac578014843f9501ba38ae6630e7536765a2791))
+
 ## [0.9.0](https://github.com/lockgraph/lockgraph/compare/v0.8.1...v0.9.0) (2026-09-29)
 
 ### Features
