@@ -1,3 +1,8 @@
+## [0.9.2](https://github.com/lockgraph/lockgraph/compare/v0.9.1...v0.9.2) (2026-12-07)
+
+### Fixes & improvements
+* fix(yarn-classic): keep every entry when cwd discovers only the root manifest ([14da226](https://github.com/lockgraph/lockgraph/commit/14da226d4748e908f4353d09d7653475c6d9297a))
+
 ## [0.9.1](https://github.com/lockgraph/lockgraph/compare/v0.9.0...v0.9.1) (2026-12-06)
 
 ### Fixes & improvements
