@@ -1,3 +1,20 @@
+## [0.9.3](https://github.com/lockgraph/lockgraph/compare/v0.9.2...v0.9.3) (2026-12-07)
+
+### Fixes & improvements
+* fix(yarn-berry): keep cacheKey and bare checksums through the lockgraph format ([metadata.cacheKey under --immutable: 4.13.0 and 3.8.7 both
+refuse their own lock without it (YN0028). The lockgraph format holds no Berry
+sidecar, so berry -> lockgraph -> berry dropped cacheKey from 294 of 315 corpus
+locks and re-spelled yarn 4.0's bare v8 checksums as `10c0/<hex>`. A bare
+checksum now carries its generation as berryChecksumBareCacheKey (a lockgraph F
+slot), and a graph with no Berry state emits the cacheKey its checksums agree on.
+Every vendored yarn (2.4.3, v5-v10) accepts the replay byte-identically.](https://github.com/lockgraph/lockgraph/commit/0856249))
+* fix(yarn-classic): ignore a workspace member's resolutions ([728f0ef](https://github.com/lockgraph/lockgraph/commit/728f0ef7d6f9f59c906a297733e29e5041ca766c))
+* fix(yarn-classic): bind a declaration to the workspace member its range admits ([f1a93da](https://github.com/lockgraph/lockgraph/commit/f1a93da39d4a7fa41964b966d49c46e626bc23e1))
+* fix(yarn-classic): keep the entries the root's resolutions request ([ed8eaa1](https://github.com/lockgraph/lockgraph/commit/ed8eaa158e3d1db6b62a1ef7727a4547413681a1))
+* fix(stringify): name each unreachable node a strict emit refuses ([e316a00](https://github.com/lockgraph/lockgraph/commit/e316a0034cf7128a465b5bffdee71828a187b9ed))
+* fix(yarn-classic): anchor a root that shares a member's name@version without its name ([de954d9](https://github.com/lockgraph/lockgraph/commit/de954d9bff9dc1377b7c646f44f00264cc761da6))
+* fix(yarn-classic): quote dependency names that yarn 1 would read as numbers or booleans ([afa4e47](https://github.com/lockgraph/lockgraph/commit/afa4e4700ebe09d36072a8dd9b77f7d51a84cfbb))
+
 ## [0.9.2](https://github.com/lockgraph/lockgraph/compare/v0.9.1...v0.9.2) (2026-12-07)
 
 ### Fixes & improvements
