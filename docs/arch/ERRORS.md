@@ -225,6 +225,7 @@ output, and receipt failures use `error`.
 | `COMPLETENESS_OUTPUT_PARSE_FAILED` | error | The emitted lockfile cannot be parsed by its target adapter. | Treat as emitter failure; retain the reproduction. |
 | `COMPLETENESS_OUTPUT_FORMAT_REJECTED` | error | The target adapter's `check` rejects emitted output. | Correct target emission/schema selection. |
 | `COMPLETENESS_OUTPUT_GRAPH_MISMATCH` | error | Reparsed output differs from the required graph projection. | Resolve the reported loss or emitter mismatch. |
+| `COMPLETENESS_OUTPUT_UNREACHABLE_NODE_DROPPED` | error | Strict emit: the graph holds a node no root or workspace reaches, which no target can carry, so the output omits it. One diagnostic per node; `subject` is its NodeId. It replaces `COMPLETENESS_OUTPUT_GRAPH_MISMATCH` when these nodes account for the whole difference. The usual source is a `modify` that rewired the node's last consumer (`frontier.orphaned`). | Retire the nodes with `complete(graph, { seed: frontier, pruneOrphans: true })`, or accept the loss with `strict: false`. |
 | `COMPLETENESS_OUTPUT_FEATURE_MISMATCH` | error | Reparsed output lost/mutated a required graph feature. | Supply evidence or choose a capable target. |
 | `COMPLETENESS_OUTPUT_POLICY_ATTRIBUTION_MISSING` | error | Emitted policy exists without authoritative attribution. | Use project companions/authored policy evidence. |
 | `COMPLETENESS_OUTPUT_POLICY_MISMATCH` | error | Reparsed output policy differs from canonical policy. | Reconcile override projection. |

@@ -80,6 +80,12 @@ only, so a member may carry the root's own name: cypress's `/` and `cli/` are bo
 Yarn 1.22.22 installs that shape, lists only the member in `yarn workspaces info`,
 and links `node_modules/<name>` to the member (measured 2026-12-07).
 
+An entry nothing requests is tolerated but not kept: `--frozen-lockfile` accepts a
+lock that carries one and leaves the file untouched, while a plain `yarn install`
+rewrites the lock without it (Yarn 1.22.22, measured 2026-12-07 with a `file:`
+entry no descriptor requests). The canonical lock therefore never holds an
+unreferenced package.
+
 ### 1.2 Berry — descriptors, locators, idents
 
 Berry formalizes resolution into three objects

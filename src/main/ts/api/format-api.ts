@@ -993,6 +993,84 @@ export function debugSnapshotDelta(source: string, target: string): void {
   }
 }
 
+/**
+ * Why a strict emit's output differs from its graph, itemized where it can be.
+ *
+ * The common cause is a node that no root or workspace reaches: a public `modify`
+ * strands the old target of a rewired declaration and reports it in
+ * `frontier.orphaned`, and only `complete({ seed, pruneOrphans: true })` retires it.
+ * No target can hold an unreferenced package (a yarn 1 lock keys each entry by the
+ * descriptors that request it, and yarn itself drops an entry nothing requests), so
+ * the output omits the node. When those nodes account for the whole difference, each
+ * is named instead of the generic mismatch; otherwise the generic mismatch stays and
+ * the named nodes ride beside it. Either way the loss still blocks a strict emit.
+ */
+function outputMismatchDiagnostics(
+  graph: Graph,
+  target: FormatId,
+  sourceSnapshot: string,
+  targetSnapshot: string,
+): Diagnostic[] {
+  const generic = assessedDiagnostic(
+    'COMPLETENESS_OUTPUT_GRAPH_MISMATCH',
+    'target output does not preserve the canonical graph',
+    { target },
+  )
+  const unreachable = unreachableNodeIds(graph)
+  if (unreachable.length === 0) return [generic]
+  const named = unreachable.map(id => ({
+    ...assessedDiagnostic(
+      'COMPLETENESS_OUTPUT_UNREACHABLE_NODE_DROPPED',
+      `${id} is reachable from no root or workspace, so ${target} output cannot carry it; `
+      + 'retire it with complete({ seed: frontier, pruneOrphans: true }) or accept the loss with strict: false',
+      { target, feature: 'unreachable-node' },
+    ),
+    subject: id,
+  }))
+  return snapshotWithout(sourceSnapshot, new Set(unreachable)) === targetSnapshot
+    ? named
+    : [generic, ...named]
+}
+
+/** Nodes no root or workspace reaches over any edge kind. A graph without a root
+ * or workspace node (a bare yarn 1 parse) has no reachability authority: empty. */
+function unreachableNodeIds(graph: Graph): string[] {
+  const seeds = [...graph.nodes()]
+    .filter(node => node.workspacePath !== undefined)
+    .map(node => node.id)
+  if (seeds.length === 0) return []
+  const reached = new Set<string>(seeds)
+  const queue = [...seeds]
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    for (const edge of graph.out(id)) {
+      if (reached.has(edge.dst)) continue
+      reached.add(edge.dst)
+      queue.push(edge.dst)
+    }
+  }
+  return [...graph.nodes()]
+    .map(node => node.id)
+    .filter(id => !reached.has(id))
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+}
+
+/** A canonical snapshot with the given nodes and everything keyed by them removed. */
+function snapshotWithout(snapshot: string, ids: ReadonlySet<string>): string {
+  const parsed = JSON.parse(snapshot) as {
+    nodes: { id: string }[]
+    edges: { src: string; dst: string }[]
+    roots: string[]
+    tarballs: [string, unknown][]
+  }
+  return JSON.stringify({
+    ...parsed,
+    nodes: parsed.nodes.filter(node => !ids.has(node.id)),
+    edges: parsed.edges.filter(edge => !ids.has(edge.src) && !ids.has(edge.dst)),
+    roots: parsed.roots.filter(id => !ids.has(id)),
+    tarballs: parsed.tarballs.filter(([id]) => !ids.has(id)),
+  })
+}
+
 /** Snapshot the graph as the target adapter will project it. Target-neutral
  * authorities stay on Graph while the comparator sees only representable
  * resolution, integrity, metadata, and workspace-root spellings. */
@@ -1160,11 +1238,9 @@ function projectionOutputDiagnostics(
     reparsed, target, 'project', comparisonOverrides, workspaceNames)
   if (sourceSnapshot !== targetSnapshot) {
     debugSnapshotDelta(sourceSnapshot, targetSnapshot)
-    if (overlayGaps.length === 0) diagnostics.push(assessedDiagnostic(
-      'COMPLETENESS_OUTPUT_GRAPH_MISMATCH',
-      'target output does not preserve the canonical graph',
-      { target },
-    ))
+    if (overlayGaps.length === 0) {
+      diagnostics.push(...outputMismatchDiagnostics(graph, target, sourceSnapshot, targetSnapshot))
+    }
   }
   const sourceFeatures = detectGraphFeatures(graph)
   const targetFeatures = detectGraphFeatures(reparsed)
