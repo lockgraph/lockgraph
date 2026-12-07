@@ -10,6 +10,7 @@ import {
 } from '../../main/ts/index.ts'
 import type { Diagnostic, Manifest } from '../../main/ts/graph.ts'
 import { globSegmentRegExp, matchesGlobSet } from '../../main/ts/convert/glob.ts'
+import { normalizeProjectManifest } from '../../main/ts/convert/input.ts'
 import type { Packument, RegistryAdapter } from '../../main/ts/registry/types.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -607,5 +608,43 @@ describe('convert project facts', () => {
     })
 
     expect(diagnostics.map(item => item.code)).not.toContain('CONVERT_PATCH_BYTES_UNAVAILABLE')
+  })
+})
+
+describe('normalizeProjectManifest', () => {
+  // cypress-io/cypress@1152c0d cli/package.json: a member that only opts out of hoisting.
+  const cypressCli = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    '../resources/fixtures/real-world/cypress-io-cypress-develop-1152c0d/cli/package.json',
+  )
+
+  it('accepts a member workspaces object with nohoist and no packages', () => {
+    const raw = JSON.parse(readFileSync(cypressCli, 'utf8'))
+
+    const manifest = normalizeProjectManifest(raw, 'cli/package.json', 'yarn-classic')
+
+    expect(raw.workspaces).toEqual({ nohoist: ['@types/*', 'eslint-plugin-expect-type', 'tsx'] })
+    expect(manifest.workspaces).toBeUndefined()
+    expect(manifest.name).toBe('cypress')
+  })
+
+  it('reads packages from a workspaces object that also carries nohoist', () => {
+    const manifest = normalizeProjectManifest(
+      { workspaces: { packages: ['packages/*'], nohoist: ['**/jest'] } },
+      'package.json',
+      'yarn-classic',
+    )
+
+    expect(manifest.workspaces).toEqual(['packages/*'])
+  })
+
+  it.each([
+    [{ packages: 'packages/*' }],
+    [{ packages: ['packages/*'], nohoist: '**/jest' }],
+    [[1]],
+    ['packages/*'],
+  ])('rejects a malformed workspaces value %j', workspaces => {
+    expect(() => normalizeProjectManifest({ workspaces }, 'package.json', 'yarn-classic'))
+      .toThrow('package.json.workspaces must be a string array or { packages?: string[], nohoist?: string[] }')
   })
 })

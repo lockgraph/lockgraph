@@ -68,6 +68,12 @@ export interface ParseOptions extends ObserveOptions {
   /** @internal Discovery is already resolved for conversion and output probes. */
   discoverRootManifest?: boolean
   /**
+   * @internal `manifests` came from root discovery under `cwd`, not from the caller.
+   * Discovery reads only the root package.json: it supplies the root's identity and
+   * its own override declarations, never liveness authority over the lock.
+   */
+  manifestsDiscovered?: boolean
+  /**
    * Canonical declared-override context for descriptor binding. This is the
    * direct counterpart to manifest capture and is also used by internal output
    * probes, where the emitted lock must be reparsed under the same policy that

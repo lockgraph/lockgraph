@@ -170,15 +170,19 @@ function stringRecord(value: unknown, label: string): Record<string, string> | u
 
 function workspacesOf(value: unknown, label: string): string[] | undefined {
   if (value === undefined) return undefined
-  const candidate = Array.isArray(value)
-    ? value
-    : value !== null && typeof value === 'object' && Array.isArray((value as { packages?: unknown }).packages)
-      ? (value as { packages: unknown[] }).packages
-      : undefined
-  if (candidate === undefined || candidate.some(item => typeof item !== 'string')) {
-    throw invalid(`${label}.workspaces must be a string array or { packages: string[] }`)
+  const isStringArray = (item: unknown): item is string[] =>
+    Array.isArray(item) && item.every(entry => typeof entry === 'string')
+  if (isStringArray(value)) return value
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    // Yarn 1 also accepts `{ nohoist }` alone: a member that opts packages out
+    // of hoisting declares no workspace globs of its own.
+    const { packages, nohoist } = value as { packages?: unknown; nohoist?: unknown }
+    if ((packages === undefined || isStringArray(packages))
+      && (nohoist === undefined || isStringArray(nohoist))) {
+      return packages
+    }
   }
-  return candidate as string[]
+  throw invalid(`${label}.workspaces must be a string array or { packages?: string[], nohoist?: string[] }`)
 }
 
 function pnpmWorkspacePackages(content: string, filename: string): string[] | undefined {

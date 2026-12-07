@@ -362,8 +362,15 @@ function parseResolved(
   const root = options.cwd ?? options.workspaceRoot
   if (root !== undefined && options.manifests === undefined && options.discoverRootManifest !== false) {
     const manifest = discoverRootManifest(root, format)
-    if (manifest !== undefined) options = { ...options, manifests: { '': manifest } }
+    if (manifest !== undefined) options = { ...options, manifests: { '': manifest }, manifestsDiscovered: true }
   }
+  // A yarn-classic lock has no root or workspace entry, so a manifest set decides
+  // which entries are live and prunes the rest. Only a caller-supplied set carries
+  // that authority. A discovered root is one file out of the project: in a
+  // monorepo it omits every member, and treating it as the whole project dropped
+  // most of the lock (0.9.1). Without that authority parse behaves as it does
+  // without manifests.
+  const livenessManifests = options.manifestsDiscovered === true ? undefined : options.manifests
   if (options.sources?.policy !== undefined && options.overrides !== undefined) {
     throw new LockfileError({
       code: 'INVALID_INPUT',
@@ -388,7 +395,7 @@ function parseResolved(
     manifests: options.manifests,
     registryFor,
   })
-  if (format === 'yarn-classic' && options.manifests === undefined) {
+  if (format === 'yarn-classic' && livenessManifests === undefined) {
     graph = graph.mutate(m => {
       m.diagnostic({
         code: 'YARN_CLASSIC_ROOT_DESCRIPTORS_UNANCHORED',
@@ -397,9 +404,9 @@ function parseResolved(
       })
     }).graph
   }
-  if (format === 'yarn-classic' && options.manifests !== undefined) {
+  if (format === 'yarn-classic' && livenessManifests !== undefined) {
     const enriched = yarnClassic.enrich(graph, undefined, {
-      manifests: options.manifests,
+      manifests: livenessManifests,
       overrides,
     })
     graph = enriched.diagnostics.length === 0

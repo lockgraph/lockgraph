@@ -111,5 +111,23 @@ adapter.
 | `webpack-webpack-main-66f71f8` | `https://github.com/webpack/webpack` | `main` | `yarn-classic` (v1) |
 | `jestjs-jest-v26.6.0-b254fd8` | `https://github.com/jestjs/jest` | `v26.6.0` | `yarn-berry-v4` (`__metadata.version: 4`) |
 
+### Yarn-classic monorepos with their manifests
+
+A yarn 1 lock records no root or workspace entry, so these fixtures keep the
+manifests beside the lock. They pin the manifest-dependent paths: a round trip
+with `cwd`, which discovers only the root `package.json`, and a parse with the
+full manifest tree. Copied byte-for-byte from the yarn-audit-fix real-world
+snapshots, which were fetched from `raw.githubusercontent.com` at the recorded
+commit.
+
+| Repo handle | Source repo | Commit SHA | Files kept | Lockfile |
+| --- | --- | --- | --- | --- |
+| `excalidraw-excalidraw-master-3372149` | `https://github.com/excalidraw/excalidraw` | `33721492771919e8569964fe0b034a9cf7f25955` | `yarn.lock` + all 11 `package.json` | `yarn-classic` (v1) |
+| `cypress-io-cypress-develop-1152c0d` | `https://github.com/cypress-io/cypress` | `1152c0d5c05d5fb71c57f531f4dd2163d3734ed1` | `yarn.lock`, root and `cli/package.json` | `yarn-classic` (v1) |
+
+cypress's root `resolutions` include nested pins the lock does not follow
+(`**/graphql-config/minimatch`), and its `cli/package.json` declares
+`"workspaces": { "nohoist": [...] }` with no `packages`.
+
 See [findings.md](./findings.md) for the per-fixture cross-family probe
 catalogue.

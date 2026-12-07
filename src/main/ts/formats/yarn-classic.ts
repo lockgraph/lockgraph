@@ -1819,6 +1819,17 @@ function satisfiesSafe(version: string, range: string): boolean {
   try { return semver.satisfies(version, range) } catch { return false }
 }
 
+/**
+ * The node follows a `resolutions` pin unless the pin is a semver range the node
+ * does not satisfy. A lock written before the rule (or edited after it) can keep
+ * a governed consumer on an older entry; the pin is then not a key of THAT entry,
+ * and emitting it there would duplicate the key of the entry that does satisfy it.
+ * A non-semver pin (git, file, tarball URL) is not decidable here and is kept.
+ */
+function followsOverridePin(node: Node, pin: string): boolean {
+  return semver.validRange(pin) === null || satisfiesSafe(node.version, pin)
+}
+
 // === Serialize helpers ======================================================
 
 function entrySpecsOfNode(graph: Graph, node: Node): string[] {
@@ -1848,13 +1859,14 @@ function entrySpecsOfNode(graph: Graph, node: Node): string[] {
       // version is the pin either way. Non-aliased only.
       const declared = edge.attrs!.range!
       const anchored = sidecarByGraph.get(graph)?.rootDescriptorsAnchored === true
+      const pin = edge.attrs!.overrideRange !== undefined && followsOverridePin(node, edge.attrs!.overrideRange)
+        ? edge.attrs!.overrideRange
+        : undefined
       const range = anchored || edge.attrs!.alias !== undefined
         ? declared
-        : (edge.attrs!.overrideRange !== undefined && satisfiesSafe(node.version, declared)
-            ? edge.attrs!.overrideRange
-            : declared)
+        : (pin !== undefined && satisfiesSafe(node.version, declared) ? pin : declared)
       const descriptor = `${edge.attrs!.alias ?? node.name}@${range}`
-      if (!anchored || edge.attrs!.alias !== undefined || edge.attrs!.overrideRange === undefined) {
+      if (!anchored || edge.attrs!.alias !== undefined || pin === undefined) {
         return [descriptor]
       }
       // A matching `resolutions` rule is itself a root-level Yarn request. Yarn
@@ -1862,7 +1874,7 @@ function entrySpecsOfNode(graph: Graph, node: Node): string[] {
       // effective target on the governed entry (`foo@^1, foo@1.2.3`). The
       // declared range prevents a dangling consumer; the override range keeps
       // the resolution anchor that a plain Yarn install preserves.
-      return [descriptor, `${node.name}@${edge.attrs!.overrideRange}`]
+      return [descriptor, `${node.name}@${pin}`]
     })
 
   // Union live-edge descriptors with verbatim orphan ranges from the

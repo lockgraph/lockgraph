@@ -18,6 +18,8 @@
 //                                          sees a NodeId / source-discriminator change
 //   npm run test:digest -- --out <dir>   also write per-file digests for localization
 //   npm run test:digest -- --corpus npm  one corpus only
+//   npm run test:digest -- --projects    replay the tracked real-world PROJECTS (lock +
+//                                          package.json) through parse(input, format, { cwd })
 //
 // It gates the ARTIFACT, not the source: it imports the built package by name through the
 // real `exports` map, so `npm run build:dist` must have run. And it pins the CALL, not just
@@ -31,6 +33,15 @@
 // Each row carries the lenient emit's sha256 AND the strict emit's outcome, so the digest
 // moves both when a byte changes and when the strictness gate starts refusing (or accepting)
 // a different set of locks.
+//
+// The corpora are bare lockfiles, so the call above never sees a manifest: parse's root
+// manifest discovery (`cwd`) and every manifest-driven path stay outside the five digests.
+// 0.9.1 shipped a yarn-classic regression on exactly that path — a monorepo round trip
+// with `cwd` dropped 8–65% of its entries — while all five digests stayed put. `--projects`
+// closes it: each tracked real-world fixture directory that holds a lockfile AND a
+// package.json is replayed with `cwd` set to it, and each row also records whether that
+// emit equals the emit of a bare parse (`cwd:same` / `cwd:differs`). A flip is a change in
+// what discovery does to a real project, and must be classified like any moved digest.
 //
 // Corpora live under `tmp/*-corpus` and are NOT tracked; the file counts below are part of
 // the pin, so a digest compared against a differently-sized corpus proves nothing. Re-pin
@@ -64,6 +75,11 @@ const only = argOf('--corpus')
 // only format that writes `Node.source` — the `+src=` discriminator — verbatim, so
 // `--to lockgraph` is the complement that sees an identity change at all. Pin both.
 const to = argOf('--to')
+const projects = argv.includes('--projects')
+
+// Tracked, so this digest is reproducible from a clean checkout.
+const PROJECTS = 'src/test/resources/fixtures/real-world'
+const LOCK_NAMES = ['yarn.lock', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'bun.lock', 'deno.lock']
 
 function* walk(dir) {
   let entries
@@ -138,6 +154,67 @@ function replay(root, target) {
   }
 }
 
+function emitOf(graph, emitAs) {
+  let output = stringify(graph, emitAs, { strict: false })
+  for (const key of PROVENANCE_KEYS) {
+    output = output.replace(new RegExp(`^${key} .*$`, 'mu'), `${key} <normalized>`)
+  }
+  return output
+}
+
+function replayProjects(root, target) {
+  const rows = []
+  const reasons = new Map()
+  const note = (key) => reasons.set(key, (reasons.get(key) ?? 0) + 1)
+  let files = 0
+
+  for (const name of readdirSync(root).sort()) {
+    const dir = join(root, name)
+    if (!statSync(dir).isDirectory()) continue
+    const lock = LOCK_NAMES.find(candidate => {
+      try { return statSync(join(dir, candidate)).isFile() } catch { return false }
+    })
+    if (lock === undefined) continue
+    try { statSync(join(dir, 'package.json')) } catch { note('skipped:no-manifest'); continue }
+    files++
+    const input = readFileSync(join(dir, lock), 'utf8')
+    const format = detect(input)
+    if (format === undefined) { note('skipped:undetected'); continue }
+    const emitAs = target ?? format
+
+    let graph
+    try { graph = parse(input, format, { cwd: dir }) } catch (error) {
+      note(`parse-failed:${error?.code ?? error?.name ?? 'Error'}`)
+      continue
+    }
+    let output
+    try { output = emitOf(graph, emitAs) } catch (error) {
+      note(`emit-failed:${error?.code ?? error?.name ?? 'Error'}`)
+      continue
+    }
+    let bare
+    try { bare = emitOf(parse(input, format), emitAs) } catch { bare = undefined }
+    const discovery = output === bare ? 'cwd:same' : 'cwd:differs'
+    note(discovery)
+
+    let strictOutcome = 'ok'
+    try { stringify(graph, emitAs) } catch (error) {
+      strictOutcome = `refused:${error?.code ?? error?.name ?? 'Error'}`
+    }
+    note(`strict:${strictOutcome}`)
+    rows.push(`${name}/${lock}\0${format}\0${strictOutcome}\0${discovery}\0${sha256(output)}`)
+  }
+
+  rows.sort()
+  return {
+    files,
+    replayed: rows.length,
+    digest: createHash('md5').update(rows.join('\n')).digest('hex'),
+    reasons: [...reasons].sort((a, b) => b[1] - a[1]),
+    rows,
+  }
+}
+
 const head = (() => {
   try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim() }
   catch { return 'unknown' }
@@ -148,12 +225,13 @@ const artifact = (() => {
 })()
 
 console.log(`corpus-digest  HEAD ${head}  dist/index.js sha256:${artifact}`)
-console.log(`call           parse(input, format) -> stringify(graph, ${to === undefined ? 'format' : JSON.stringify(to)}, { strict: false })  [+ strict outcome per row]`)
+console.log(`call           parse(input, format${projects ? ', { cwd: <project dir> }' : ''}) -> stringify(graph, ${to === undefined ? 'format' : JSON.stringify(to)}, { strict: false })  [+ strict outcome per row]`)
 console.log(`normalized     provenance header keys: ${PROVENANCE_KEYS.join(', ')} — every other byte is signal`)
 console.log('')
 
 let exitCode = 0
-for (const [name, root] of Object.entries(CORPORA)) {
+const corpora = projects ? { project: PROJECTS } : CORPORA
+for (const [name, root] of Object.entries(corpora)) {
   if (only !== undefined && only !== name) continue
   let present = true
   try { statSync(root) } catch { present = false }
@@ -162,7 +240,7 @@ for (const [name, root] of Object.entries(CORPORA)) {
     exitCode = 1
     continue
   }
-  const result = replay(root, to)
+  const result = projects ? replayProjects(root, to) : replay(root, to)
   console.log(
     `${name.padEnd(5)} files ${String(result.files).padStart(5)}`
     + `  replayed ${String(result.replayed).padStart(5)}`

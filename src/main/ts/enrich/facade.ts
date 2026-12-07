@@ -120,6 +120,12 @@ export type EnrichOptions = Omit<ProjectionOptions, 'sources'> & Readonly<{
    * ceilings globally or for an exact TarballKey; verification/accounting cannot
    * be disabled. */
   readonly artifactResources?: ArtifactResourcePolicy
+  /**
+   * @internal `sources.manifests` is only the root package.json that `cwd`
+   * discovery read. It supplies identity; the yarn-classic source adapter does not
+   * take it as liveness authority.
+   */
+  readonly manifestsDiscovered?: boolean
 }>
 
 export interface EnrichResult extends GraphResult {}
@@ -619,6 +625,7 @@ function projectSourceGraph(
   manifests: Record<string, DependencyManifest> | undefined,
   policy: CompletionPolicyAuthority,
   policyDiagnostic: Diagnostic | undefined,
+  manifestsDiscovered: boolean,
 ): SourceGraphProjection {
   const diagnostics: Diagnostic[] = []
   const phases: EnrichmentDerivationPhase[] = []
@@ -628,7 +635,9 @@ function projectSourceGraph(
     const adapted = sourceAdapterEnrich(
       sourceFormat,
       graph,
-      sourceFormat === 'yarn-classic' && policy.status !== 'known' ? undefined : manifests,
+      // A yarn-classic manifest set decides liveness; a discovered root is one
+      // file out of the project and never carries that authority.
+      sourceFormat === 'yarn-classic' && (policy.status !== 'known' || manifestsDiscovered) ? undefined : manifests,
       policy.status === 'known' ? policy.overrides : [],
     )
     diagnostics.push(...adapted.diagnostics)
@@ -1011,6 +1020,7 @@ export async function enrich(
     manifests,
     policy,
     policyDiagnostic,
+    options.manifestsDiscovered === true,
   )
   diagnostics.push(...sourceProjection.diagnostics)
   phases.push(...sourceProjection.phases)

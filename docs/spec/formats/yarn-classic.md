@@ -210,6 +210,13 @@ from observed nesting — the information is simply not in the lockfile.
 Root synthesis and workspace-edge marking run on the public `parse` / `convert`
 path whenever `manifests` is supplied (the manifest-gated `enrich` step).
 
+A manifest's `workspaces` is a string array or an object. The object carries
+`packages` (the globs) and `nohoist`, and either may be absent: a member that only
+opts packages out of hoisting writes `"workspaces": { "nohoist": [...] }` and
+declares no globs of its own. Eight member manifests of cypress-io/cypress@1152c0d
+and two of aws-amplify/amplify-js@00713e1 have that shape. Any other value is
+rejected as `INVALID_INPUT`.
+
 **Workspace members** reach the graph two ways, both handled by `enrich`:
 
 - **Cross-depended members** — yarn 1 records a member that something else depends
@@ -246,6 +253,13 @@ the manifests can.
 - An entry-key descriptor is kept while an anchor or a live dependency edge
   requests it. An edge governed by a `resolutions` pin requests the descriptor its
   consumer declared, which is the key Yarn keeps.
+- A `resolutions` pin keys only an entry that satisfies it. A lock can lag its
+  rules: cypress-io/cypress@1152c0d declares
+  `"**/graphql-config/minimatch": "3.1.3"` while `graphql-config` still binds
+  `minimatch "3.0.4"` to the 3.0.4 entry. The pin is then not a key of the 3.0.4
+  entry; writing it there would key two entries by `minimatch@3.1.3`. A
+  non-semver pin (git, file, tarball URL) cannot be checked against a version and
+  keys the governed entry as before.
 - Parse then drops everything unreachable from the anchors, packages and entries
   alike, so the parsed graph is what Yarn would keep. Each dropped descriptor is
   itemized as a `YARN_CLASSIC_ROOT_DESCRIPTOR_UNREQUESTED` warning whose
@@ -256,6 +270,14 @@ the manifests can.
   `YARN_CLASSIC_ROOT_DESCRIPTORS_UNANCHORED` warning states that root requests
   and stale descriptors cannot be told apart. An empty manifest map anchors
   nothing and prunes nothing.
+- **A root discovered under `cwd`** is not a manifest set. Discovery reads only
+  the root `package.json`; in a monorepo that omits every member, so it cannot
+  decide liveness. Parse and convert treat it as identity and override evidence
+  only, and anchor and prune exactly as without `manifests` (the
+  `YARN_CLASSIC_ROOT_DESCRIPTORS_UNANCHORED` warning included). Only `manifests` the
+  caller supplies anchor and prune. (0.9.1 gave the discovered root that authority
+  and dropped 8–65% of the entries of nine real monorepos on a plain round trip
+  with `cwd`.)
 
 Anchor edges are internal. yarn-classic writes no root or workspace entry, so an
 anchor of kind `dev` never meets the target's edge-kind capability.

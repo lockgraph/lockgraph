@@ -236,6 +236,8 @@ function manifestFileSource(
 
 type ResolvedEnrichSources = Omit<EnrichSources, 'manifests'> & Readonly<{
   manifests?: Readonly<Record<string, Manifest>>
+  /** The manifests are only the root package.json that `cwd` discovery read. */
+  manifestsDiscovered?: boolean
 }>
 
 async function mergedEnrichSources(
@@ -272,8 +274,11 @@ async function mergedEnrichSources(
     options.manifests,
     suppliedManifests,
   )
+  const manifestsDiscovered = discovered !== undefined && prepared.manifests === undefined
+    && options.manifests === undefined && suppliedManifests === undefined
   return {
     ...(manifests === undefined ? {} : { manifests }),
+    ...(manifestsDiscovered ? { manifestsDiscovered } : {}),
     ...(options.sources?.packuments === undefined ? {} : { packuments: options.sources.packuments }),
     ...(options.sources?.policy === undefined ? {} : { policy: options.sources.policy }),
     ...(options.sources?.registry === undefined ? {} : { registry: options.sources.registry }),
@@ -456,6 +461,7 @@ async function prepareConversionRuntime(
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     ...(options.registry === undefined ? {} : { registry: options.registry }),
     manifests: sources.manifests === undefined ? undefined : { ...sources.manifests },
+    ...(sources.manifestsDiscovered === true ? { manifestsDiscovered: true } : {}),
     onDiagnostic: report,
   })
   if (isDenoFormat(prepared.source) && !isDenoFormat(options.target.format)) {
@@ -478,9 +484,11 @@ async function prepareConversionRuntime(
     }
   }
   for (const diagnostic of patchByteDiagnostics(prepared, graph)) report(diagnostic)
-  const enriched = await enrichGraph(graph, sources, {
+  const { manifestsDiscovered, ...enrichSources } = sources
+  const enriched = await enrichGraph(graph, enrichSources, {
     target: options.target,
     contract,
+    ...(manifestsDiscovered === true ? { manifestsDiscovered } : {}),
     ...(options.workspaceRoot === undefined ? {} : { workspaceRoot: options.workspaceRoot }),
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     ...(options.artifactResources === undefined
