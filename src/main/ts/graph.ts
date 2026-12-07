@@ -77,6 +77,14 @@ export interface TarballPayload {
   // prefixed and bare entries; absence means the source checksum was bare
   // (the cacheKey lives only inside the digest, never in an SRI).
   berryChecksumCacheKey?: string
+  // The cache generation (`__metadata.cacheKey`) a BARE yarn-berry checksum was
+  // written under. A bare `checksum: <hex>` carries no prefix, so the generation
+  // lives only in the lock's `__metadata`; held here it survives a trip through a
+  // format with no Berry sidecar (the lockgraph format), where the lock-level
+  // `cacheKey` and the bare spelling would otherwise both be lost (yarn
+  // `--immutable` then fails with YN0028). Mutually exclusive with
+  // `berryChecksumCacheKey`: presence means "spelled bare".
+  berryChecksumBareCacheKey?: string
   engines?:             Record<string, string>
   funding?:             unknown
   license?:             string

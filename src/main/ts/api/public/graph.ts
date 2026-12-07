@@ -84,6 +84,8 @@ export interface TarballKeyInput {
 export interface TarballPayload {
   readonly integrity?: Integrity
   readonly berryChecksumCacheKey?: string
+  /** The `__metadata.cacheKey` a bare Berry checksum (no `<cacheKey>/` prefix) was written under. */
+  readonly berryChecksumBareCacheKey?: string
   readonly engines?: Readonly<Record<string, string>>
   readonly funding?: unknown
   readonly license?: string

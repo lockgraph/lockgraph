@@ -285,6 +285,14 @@ true`). Committing `.yarn/cache/` + `.pnp.cjs` to VCS yields a
 **zero-install** repo: `git clone` is already installed, `yarn install` is
 a no-op ([PnP](https://yarnpkg.com/features/pnp)).
 
+**`__metadata.cacheKey` is frozen-compared.** It names the cache generation the
+lock's checksums were computed under. yarn 4.13.0 and 3.8.7 both refuse
+`install --immutable` on their own lock with only that line removed (`YN0028`, diff
+`+  cacheKey: <key>`), and a plain install writes it back (measured 2026-12-07). The
+checksum spelling is version-dependent: v4–v7 write bare hex, yarn 4.0 wrote v8 with
+`cacheKey: 10` and bare hex, later v8 and every v9+ lock write `<cacheKey>/<hex>`,
+and yarn 2.0's v4 locks write `2/<hex>` with no `__metadata.cacheKey` at all.
+
 **On-disk naming.** `Cache.getLocatorPath` produces two shapes:
 
 | Shape | When | Filename |

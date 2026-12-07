@@ -42,7 +42,7 @@ once precisely so it never drifts across the family.
 ```ts
 export interface YarnBerryStringifyOptions {
   lineEnding?: 'lf' | 'crlf'   // default: 'lf'
-  cacheKey?:   string          // re-emitted into __metadata.cacheKey verbatim
+  cacheKey?:   string          // overrides __metadata.cacheKey (see §1.7)
 }
 
 export function stringify(graph: Graph, options?: YarnBerryStringifyOptions): string
@@ -361,14 +361,39 @@ real-world corpus: the only keys that cross the bound are highlight's two
 
 ### 1.7 `__metadata.cacheKey` threading
 
-Re-emitted from `options.cacheKey` if supplied; otherwise omitted. The
-graph carries no `cacheKey` storage — it is a **write-time ambient
-input**, not a graph-level fact (consistent with treating `cacheKey` as
-lockfile-level rather than per-tarball). Roundtrip via
-`parse → stringify → parse` preserves `cacheKey`-derived `checksum`
-values bit-for-bit because checksums round-trip as opaque strings; the
-cacheKey itself does not need to round-trip unless the caller explicitly
-threads it.
+`__metadata.cacheKey` is a frozen-compared field: yarn rewrites a lock that
+lacks it, so it must round-trip. The emitter takes the first of:
+
+1. `options.cacheKey`, when the caller supplies one;
+2. the parsed lock's own `__metadata.cacheKey` (same-format Berry state);
+3. when the graph has **no** Berry state at all (it reached the emitter
+   through a format with no Berry sidecar, such as the lockgraph format), the one
+   cache generation all of its checksums were written under, when they agree.
+   A bare checksum carries its generation as
+   `TarballPayload.berryChecksumBareCacheKey` (read from the source's
+   `__metadata.cacheKey` at parse); a `<cacheKey>/` prefix counts only in the
+   prefix era (v8+), because yarn 2.0's v4 locks spell `2/<hex>` and write no
+   `__metadata.cacheKey` at all.
+
+Otherwise the line is omitted. A lock that records no `cacheKey` therefore never
+gains one, and a lock with no checksum at all keeps its `cacheKey` only through
+same-format state.
+
+A checksum keeps its on-disk spelling the same way: a prefixed one carries its
+generation as `berryChecksumCacheKey`, a bare one as `berryChecksumBareCacheKey`.
+The Berry sidecar decides bare spelling when present (it records which lockfile
+version spelled it bare, so a version conversion re-spells it); without one, the
+payload does. yarn 4.0 wrote v8 locks with `cacheKey: 10` and bare hex, which the
+prefix era's default would otherwise re-spell `10c0/<hex>`.
+
+> **Measured** · yarn 4.13.0 and 3.8.7, each with its own `packageManager` pin ·
+> 2026-12-07 · a lock the yarn itself wrote passes `install --immutable`; the same
+> lock with only `__metadata.cacheKey` removed fails with `YN0028`, whose diff is
+> exactly `+  cacheKey: 10c0`, and a plain install writes the line back. Through
+> the lockgraph format, lockgraph ≤ 0.9.2 dropped `cacheKey` from 294 of 315
+> corpus Berry locks and re-spelled the checksums of the 11 bare-hex v8 locks;
+> both yarns refused the result. Every vendored yarn (2.4.3 and the v5–v10
+> writers) now accepts the replay byte-identically.
 
 #### 1.7.1 `checksum` recompute reproducibility
 

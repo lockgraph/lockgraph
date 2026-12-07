@@ -18,8 +18,16 @@ function stripVolatile(payload: TarballPayload | undefined): TarballPayload | un
   // exclude it for the same reason as integrity. `nativeResolution` is the
   // PM-native verbatim sidecar — host-attribution that diverges by
   // adapter (berry locator vs yarn-classic URL vs pnpm tarball URL), so exclude
-  // it for the same reason as `resolution`.
-  const { resolution: _resolution, integrity: _integrity, berryChecksumCacheKey: _ck, nativeResolution: _native, ...rest } = payload
+  // it for the same reason as `resolution`. `berryChecksumBareCacheKey` is the
+  // same companion for a bare checksum (the source lock's `__metadata.cacheKey`).
+  const {
+    resolution: _resolution,
+    integrity: _integrity,
+    berryChecksumCacheKey: _ck,
+    berryChecksumBareCacheKey: _bareCk,
+    nativeResolution: _native,
+    ...rest
+  } = payload
   return rest
 }
 

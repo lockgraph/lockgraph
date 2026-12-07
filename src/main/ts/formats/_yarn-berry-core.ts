@@ -124,6 +124,20 @@ const DEFAULT_CACHEKEY_V8_V9 = '10c0'
 
 // === TYPES ==================================================================
 
+/**
+ * Whether a checksum re-emits bare. The Berry sidecar is authoritative when present:
+ * it records the lockfile version that spelled it bare, so a conversion to another
+ * version re-spells it as that version would. A graph with no Berry adapter state
+ * (parsed from the lockgraph format) still carries the bare spelling on the payload,
+ * where yarn 4.0's v8 locks (`cacheKey: 10`, bare hex) would otherwise come back
+ * prefixed.
+ */
+function spelledBare(graph: Graph, nodeId: string, payload: TarballPayload | undefined, config: YarnBerryFamilyConfig): boolean {
+  const sidecar = sidecarByGraph.get(graph)
+  if (sidecar !== undefined) return sidecar.bareChecksums?.get(nodeId) === config.lockfileVersion
+  return payload?.berryChecksumBareCacheKey !== undefined
+}
+
 export interface YarnBerryFamilyParseOptions {
   workspaceRoot?: string
   registryFor?: (packageName: string) => string | undefined
@@ -1252,8 +1266,14 @@ function captureYarnBerryChecksum(
     return
   }
   payload.integrity = integrity
-  if (cacheKey !== undefined) payload.berryChecksumCacheKey = cacheKey
-  else context.rawBareChecksums.set(id, context.config.lockfileVersion)
+  if (cacheKey !== undefined) {
+    payload.berryChecksumCacheKey = cacheKey
+    return
+  }
+  context.rawBareChecksums.set(id, context.config.lockfileVersion)
+  // A bare checksum names no generation; the lock's `__metadata.cacheKey` does.
+  const generation = asString(context.metadata?.['cacheKey'])
+  if (generation !== undefined) payload.berryChecksumBareCacheKey = generation
 }
 
 /** Copy the string-valued executable map into the canonical tarball payload. */
@@ -2558,6 +2578,28 @@ export function strippedPatchDescriptor(lookup: string): string | undefined {
   return paramsIdx < 0 ? lookup : lookup.slice(0, paramsIdx)
 }
 
+/**
+ * The lock-level `cacheKey` a graph without Berry state still evidences: the one
+ * generation all of its checksums were written under. yarn compares
+ * `__metadata.cacheKey` under `--immutable` (YN0028 when it is missing), and a graph
+ * that reached this emitter through a format with no Berry sidecar (the lockgraph
+ * format) keeps the generation only per checksum. A bare checksum carries it as
+ * `berryChecksumBareCacheKey`, read from the source's `__metadata.cacheKey`. A
+ * `<cacheKey>/` prefix counts only in the prefix era: yarn 2.0's v4 locks spell
+ * `2/<hex>` and write no `__metadata.cacheKey` at all. Disagreeing generations
+ * evidence nothing.
+ */
+function evidencedCacheKey(graph: Graph, config: YarnBerryFamilyConfig): string | undefined {
+  const generations = new Set<string>()
+  for (const [, payload] of graph.tarballs()) {
+    if (payload.berryChecksumBareCacheKey !== undefined) generations.add(payload.berryChecksumBareCacheKey)
+    else if (config.checksumPrefix && payload.berryChecksumCacheKey !== undefined) {
+      generations.add(payload.berryChecksumCacheKey)
+    }
+  }
+  return generations.size === 1 ? generations.values().next().value : undefined
+}
+
 /** Rebuild frozen-compared metadata and apply Yarn's measured unknown-key repair. */
 function createYarnBerryStringifyMetadata(
   config: YarnBerryFamilyConfig,
@@ -2598,7 +2640,12 @@ function createYarnBerryStringifyContext(
     options.onDiagnostic?.(diagnostic)
   }
   const observedCacheKey = asString(sidecar.metadata?.cacheKey)
-  const cacheKey = options.cacheKey ?? observedCacheKey
+  // A parsed Berry lock always leaves a sidecar, even when its `__metadata` held
+  // only `version`; only a graph with no Berry state at all has nothing better
+  // than the per-checksum generations.
+  const cacheKey = options.cacheKey
+    ?? observedCacheKey
+    ?? (sidecarByGraph.has(graph) ? undefined : evidencedCacheKey(graph, config))
   const metadata = createYarnBerryStringifyMetadata(config, sidecar, cacheKey, emitDiagnostic)
   return {
     graph,
@@ -2942,7 +2989,7 @@ function entryOfNode(
     config,
     cacheKey,
     node.id,
-    sidecarByGraph.get(graph)?.bareChecksums?.get(node.id) === config.lockfileVersion,
+    spelledBare(graph, node.id, payload, config),
     emitDiagnostic,
   )
   if (checksum !== undefined) entry['checksum'] = checksum

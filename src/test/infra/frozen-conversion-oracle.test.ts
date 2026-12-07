@@ -9,6 +9,7 @@ import {
   convert,
   prepareFrozen,
 } from '../../main/ts/convert/orchestrator.ts'
+import { parse as publicParse, stringify as publicStringify } from '../../main/ts/index.ts'
 import type {
   Packument,
   PackumentVersion,
@@ -359,6 +360,31 @@ describe('infra: frozen conversion native oracle', () => {
           projectionDigest: candidate.projectionDigest,
           verification: 'frozen-verified',
         })
+      },
+      60_000,
+    )
+  }
+
+  // The lockgraph format holds no Berry sidecar, so the lock-level
+  // `__metadata.cacheKey` and a bare checksum's spelling ride the graph itself.
+  // lockgraph <= 0.9.2 dropped `cacheKey` for every Berry generation, which yarn
+  // refuses under --immutable (YN0028: `+  cacheKey: 10c0`).
+  for (const adapter of FROZEN_ORACLE_MATRIX.filter(entry => entry.family === 'yarn-berry')) {
+    if (!adapterSelected(adapter)) continue
+    const runnable = runnableFor(adapter)
+    runnable.run(
+      `${adapter.format} -> lockgraph -> ${adapter.format} is accepted by ${adapter.alias} frozen mode${runnable.suffix}`,
+      () => {
+        const files = createNativeLock(adapter, projectFiles(adapter))
+        const native = String(files[lockPath(adapter)]!)
+        const persisted = publicStringify(publicParse(native, adapter.format), 'lockgraph', { strict: false })
+
+        const lockfile = publicStringify(publicParse(persisted, 'lockgraph'), adapter.format)
+
+        expect(lockfile).toBe(native)
+        const oracle = runFrozenOracle(denoForwardCandidate(adapter, lockfile), adapter, files)
+        expect(oracle.reason).toBeUndefined()
+        expect(oracle.receipt?.verification).toBe('frozen-verified')
       },
       60_000,
     )

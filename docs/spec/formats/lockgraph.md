@@ -977,6 +977,7 @@ tag**; the only carve-out is **empty containers** (see [§ Empty containers](#em
 |---|---|---|
 | `license` | `string` | scalar leaf → string |
 | `deprecated` | `string` | scalar leaf → string (kept **point-in-time** — see below) |
+| `berryChecksumBareCacheKey` | `string` | scalar leaf → string: the `__metadata.cacheKey` a **bare** Berry checksum was written under. A prefixed checksum carries its generation on the integrity column's z-member instead (`z10c0/sha512-…`), because the prefix is part of its spelling ([`_common.md` §1.7](./_common.md#17-__metadatacachekey-threading)) |
 | `cpu` / `os` / `libc` / `bundled` (`bundledDependencies`) | `string[]` | numeric segments → an array of string leaves, index-ordered |
 | `engines` | `Record<string,string>` | one segment under the root → a map of string leaves |
 | `bin` | `string \| Record<string,string>` | **zero** further segments (`bin=<v>`) → the string form; **one** further segment per entry (`bin.<k>=<v>`) → the map form — the depth **is** the discriminator (see below) |
@@ -1199,6 +1200,7 @@ reproduce** comes back losslessly:
 | `bundled` (`bundledDependencies`) | ✅ | packument |
 | `funding` | ❌ | **source-intrinsic** — not reliably in the packument; lost on cut |
 | `deprecated` | ❌ | **point-in-time** — see below |
+| `berryChecksumBareCacheKey` | ❌ | **source-intrinsic** — the cache generation of the lock that was read; on cut a bare checksum re-emits under the prefix era's default and the lock-level `cacheKey` is lost |
 | non-canonical `resolution` union (`hostingProvider`-bearing tarball, git/directory/unknown — carried whole) | ❌ | **source-intrinsic** — describes *where this lock fetched from*, not a packument fact |
 
 So: cut → rebuild-from-registry recovers **only** the packument-derivable tier

@@ -695,8 +695,12 @@ export interface TargetProjection {
   readonly nativeBerryWorkspaceRoot?: boolean
   /** Native root spelling without changing the graph's internal importer identity. */
   readonly nativeRootFormat?: FormatId
-  /** Berry-zip and canonical targets carry a `<cacheKey>/` checksum prefix. */
+  /** Berry-zip and canonical targets carry a checksum's `<cacheKey>/` prefix. */
   readonly berryChecksumCacheKey?: boolean
+  /** Only the canonical target stores a bare checksum's generation per tarball; a
+   * Berry lock states it once, as `__metadata.cacheKey`, and a reparse re-derives it
+   * from there, so a checksum minted after parse would read as a false mismatch. */
+  readonly berryChecksumBareCacheKey?: boolean
 }
 
 /**
@@ -813,6 +817,9 @@ function snapshotTarballs(graph: Graph, projection: TargetProjection, nodeIds: R
       ...(integrity === undefined ? {} : { integrity }),
       ...(payload.berryChecksumCacheKey === undefined || (projection.berryChecksumCacheKey ?? true) === false ? {} : {
         berryChecksumCacheKey: payload.berryChecksumCacheKey,
+      }),
+      ...(payload.berryChecksumBareCacheKey === undefined || (projection.berryChecksumBareCacheKey ?? true) === false ? {} : {
+        berryChecksumBareCacheKey: payload.berryChecksumBareCacheKey,
       }),
       ...(payload.engines === undefined || metadataDrops?.has('engines') ? {} : { engines: payload.engines }),
       ...(payload.funding === undefined || metadataDrops?.has('funding') ? {} : { funding: payload.funding }),
@@ -1116,6 +1123,7 @@ export function canonicalProjectionGraphSnapshot(
     ...(target.startsWith('npm-') || isBunTextFormat(target) ? { nativeRootFormat: target } : {}),
     berryChecksumCacheKey: targetProfile.capabilities.integrity === 'berry-zip'
       || targetProfile.capabilities.integrity === 'canonical',
+    berryChecksumBareCacheKey: targetProfile.capabilities.integrity === 'canonical',
   })
 }
 

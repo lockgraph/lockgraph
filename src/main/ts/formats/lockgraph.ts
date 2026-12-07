@@ -1436,7 +1436,8 @@ function applyDecodedSlotGroup(
   }
   switch (root) {
     case 'license':
-    case 'deprecated': out[root] = parseScalarSlot(root, slots, tarballKey); return
+    case 'deprecated':
+    case 'berryChecksumBareCacheKey': out[root] = parseScalarSlot(root, slots, tarballKey); return
     case 'engines': out.engines = parseStringRecordSlots('engines', slots, tarballKey); return
     case 'bin': out.bin = parseBinSlots(slots, tarballKey); return
     case 'hasInstallScript': out.hasInstallScript = parseBooleanSlot(root, slots, tarballKey); return
@@ -1607,7 +1608,7 @@ function flattenFunding(value: unknown, path: string[], out: string[]): void {
 
 // Flatten the WHOLE residual TarballPayload to ordered dot-path slots. Returns
 // `[]` when the residual is empty (no F row for that tarball). Field order is
-// FIXED for byte-stability: license, deprecated, cpu, os, libc, bundled,
+// FIXED for byte-stability: license, deprecated, berryChecksumBareCacheKey, cpu, os, libc, bundled,
 // engines, bin, funding, resolution. An empty container ([] / {}) emits no slot.
 export function flattenToSlots(payload: TarballPayload, name: string, version: string): string[] {
   const out: string[] = []
@@ -1627,6 +1628,13 @@ export function flattenToSlots(payload: TarballPayload, name: string, version: s
 function appendScalarSlots(payload: TarballPayload, out: string[]): void {
   if (payload.license !== undefined) out.push(emitSlot(['license'], payload.license))
   if (payload.deprecated !== undefined) out.push(emitSlot(['deprecated'], payload.deprecated))
+  // The cache generation of a BARE Berry checksum. A prefixed checksum carries its
+  // generation on the integrity column's z-member (`z10c0/sha512-…`) because the
+  // prefix is part of how it is spelled; a bare one is spelled without it, and the
+  // generation is the source lock's `__metadata.cacheKey`.
+  if (payload.berryChecksumBareCacheKey !== undefined) {
+    out.push(emitSlot(['berryChecksumBareCacheKey'], payload.berryChecksumBareCacheKey))
+  }
 }
 
 function appendStringArraySlots(payload: TarballPayload, out: string[]): void {

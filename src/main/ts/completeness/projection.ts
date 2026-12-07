@@ -403,7 +403,8 @@ function integrityPreflight(
     }
     if (target.capabilities.integrity !== 'tarball-sri') continue
     if (payload?.integrity?.hashes.some(hash => hash.origin === 'berry-zip') === true
-      || payload?.berryChecksumCacheKey !== undefined) {
+      || payload?.berryChecksumCacheKey !== undefined
+      || payload?.berryChecksumBareCacheKey !== undefined) {
       losses.push(structuralExpectedIntegrityFeature(
         'integrity:berry-zip',
         target.format,

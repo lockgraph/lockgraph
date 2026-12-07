@@ -93,6 +93,7 @@ const WORKSPACE_RANGE_KEYS = new Set(['specifier', 'resolvedVersion'])
 const TARBALL_PAYLOAD_KEYS = new Set([
   'integrity',
   'berryChecksumCacheKey',
+  'berryChecksumBareCacheKey',
   'engines',
   'funding',
   'license',
@@ -286,6 +287,7 @@ function inspectTarballPayload(key: string, payload: TarballPayload, state: Dete
   inspectKeys(payload, TARBALL_PAYLOAD_KEYS, subject, 'tarball', state)
 
   inspectOptionalString(payload.berryChecksumCacheKey, subject, 'tarball.berryChecksumCacheKey', state)
+  inspectOptionalString(payload.berryChecksumBareCacheKey, subject, 'tarball.berryChecksumBareCacheKey', state)
   inspectOptionalString(payload.license, subject, 'tarball.license', state)
   inspectOptionalString(payload.deprecated, subject, 'tarball.deprecated', state)
   inspectOptionalBoolean(payload.hasInstallScript, subject, 'tarball.hasInstallScript', state)
