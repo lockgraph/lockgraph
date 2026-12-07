@@ -1042,6 +1042,29 @@ describe('yarn-classic — modify', () => {
 })
 
 describe('yarn-classic — enrich', () => {
+  it('anchors a root that shares a member name@version nameless, as yarn 1 does', () => {
+    // yarn 1.22.22 links `node_modules/dup` to `cli/` and never resolves a name to
+    // the root, so the member keeps the name and the root gives it up.
+    const lock = CLASSIC_HEADER
+      + 'left-pad@^1.3.0:\n'
+      + '  version "1.3.0"\n'
+      + '  resolved "https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz#5b8a3a7765dfe001261dde915589e782f8c94d1e"\n'
+    const manifests = {
+      '': { name: 'dup', version: '1.0.0', private: true, workspaces: ['cli', 'a'], devDependencies: { 'left-pad': '^1.3.0' } },
+      cli: { name: 'dup', version: '1.0.0' },
+      a: { name: 'a', version: '1.0.0', dependencies: { dup: '1.0.0' } },
+    }
+
+    const { graph, diagnostics } = enrich(parse(lock), undefined, { manifests })
+
+    expect(diagnostics).toEqual([])
+    expect(graph.getNode('dup@1.0.0')?.workspacePath).toBe('cli')
+    expect(graph.getNode('.@1.0.0')?.workspacePath).toBe('')
+    expect(graph.out('.@1.0.0').map(edge => edge.dst)).toEqual(['left-pad@1.3.0'])
+    expect(graph.out('a@1.0.0').map(edge => edge.dst)).toEqual(['dup@1.0.0'])
+    expect(stringify(graph)).toBe(lock)
+  })
+
   it('synthesizes the workspace root and classifies root edges from manifests', () => {
     const result = enrich(workspaceFixtureGraph(), undefined, { manifests: WORKSPACE_MANIFESTS })
 

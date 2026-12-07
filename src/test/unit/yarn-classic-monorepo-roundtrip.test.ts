@@ -113,4 +113,20 @@ describe('yarn-classic monorepo round trip on yarn 1 spellings', () => {
     expect(output).toContain('\n    "7zip-bin" "~5.2.0"\n')
     expect(output).toBe(input)
   })
+
+  // `/` and `cli/` are both `cypress@0.0.0-development`. yarn 1 never resolves a name
+  // to the root, so `cypress@…` binds the member and the root is anchored nameless.
+  it('cypress: the root and the cli member that share a name@version both anchor', () => {
+    const input = lockOf(CYPRESS)
+    const manifests = {
+      '': JSON.parse(readFileSync(join(CYPRESS, 'package.json'), 'utf8')) as Manifest,
+      cli: JSON.parse(readFileSync(join(CYPRESS, 'cli/package.json'), 'utf8')) as Manifest,
+    }
+
+    const graph = parse(input, 'yarn-classic', { manifests })
+
+    expect(graph.getNode('cypress@0.0.0-development')?.workspacePath).toBe('cli')
+    expect(graph.getNode('.@0.0.0-development')?.workspacePath).toBe('')
+    expect(duplicateDescriptors(stringify(graph, 'yarn-classic', { strict: false }))).toEqual([])
+  })
 })

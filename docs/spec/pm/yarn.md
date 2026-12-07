@@ -74,6 +74,12 @@ peer-dep *warnings* and otherwise leans on hoisting to satisfy them, exactly
 as npm did pre-v7. Grammar and field schedule:
 [`docs/spec/formats/yarn-classic.md`](../formats/yarn-classic.md).
 
+The project root is **not** a workspace. A name resolves to a workspace member
+only, so a member may carry the root's own name: cypress's `/` and `cli/` are both
+`cypress@0.0.0-development`, and `cypress@…` from any workspace links to `cli/`.
+Yarn 1.22.22 installs that shape, lists only the member in `yarn workspaces info`,
+and links `node_modules/<name>` to the member (measured 2026-12-07).
+
 ### 1.2 Berry — descriptors, locators, idents
 
 Berry formalizes resolution into three objects

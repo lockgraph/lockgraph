@@ -286,6 +286,22 @@ A root manifest without `name` or `version` still anchors: the missing fields
 synthesize the identity `.` and `0.0.0`. A workspace manifest without `version`
 synthesizes `0.0.0-use.local`. yarn-classic never writes a synthesized identity.
 
+A root that shares its name with a workspace member is anchored **nameless**
+(`.@<version>`), and the member keeps the name. yarn 1 never resolves a name to the
+root: the root is not a workspace, and `<name>@…` from any workspace binds the
+member. cypress ships this shape (`/` and `cli/` are both
+`cypress@0.0.0-development`). Both would otherwise key the same `name@version`
+node, and parse failed with `addNode: … already exists`. The root keeps every
+declaration it makes; only its name is given up. A conversion to a target that
+records the root's name (npm) therefore sees a nameless root for such a project.
+
+> **Measured** · Yarn 1.22.22 · 2026-12-07 · root `{ name: dup, version: 1.0.0,
+> workspaces: [cli, a] }`, member `cli` = `dup@1.0.0`, member `a` depending on
+> `dup: 1.0.0`: `yarn install --offline` succeeds, links `node_modules/dup` to
+> `cli/`, and `yarn workspaces info` lists only the member as `dup`. A lock
+> written there round-trips byte-identically with the full manifest set and
+> passes `--frozen-lockfile`.
+
 > **Measured** · Yarn 1.22.22 · 2026-09-29 · a real project lock parsed with its
 > own root `package.json` as read (dependencies, devDependencies) re-emits
 > byte-identically, and a plain `yarn install` on the result leaves it unchanged.

@@ -390,7 +390,7 @@ export function enrich(
 ): { graph: Graph; diagnostics: Diagnostic[] } {
   if (options.manifests === undefined) return classicMissingManifestsResult(graph)
   const memberManifests = memberManifestsByName(options.manifests)
-  const rootManifest = options.manifests['']
+  const rootManifest = rootManifestOf(options.manifests[''], memberManifests)
   const rootNodeId = rootManifest === undefined
     ? undefined
     : serializeNodeId(
@@ -2148,6 +2148,21 @@ function specIndexOfGraph(graph: Graph, sidecar: YarnClassicSidecar | undefined)
     }
   }
   return specIndex
+}
+
+// Yarn 1 never resolves a name to the project root: the root is not a workspace,
+// and a member that carries the root's name is what `<name>@…` binds. cypress
+// ships exactly that (`/` and `cli/` are both `cypress@0.0.0-development`); yarn
+// 1.22.22 links `node_modules/cypress` to `cli/` and lists only the member in
+// `yarn workspaces info`. The graph keys both nodes by name@version, so the root
+// keeps its declarations and gives up the name, as yarn treats it.
+function rootManifestOf(
+  root: YarnClassicManifest | undefined,
+  memberManifests: ReadonlyMap<string, unknown>,
+): YarnClassicManifest | undefined {
+  if (root?.name === undefined || !memberManifests.has(root.name)) return root
+  const { name: _shadowed, ...nameless } = root
+  return nameless
 }
 
 function memberManifestsByName(manifests: Record<string, YarnClassicManifest>): Map<string, { path: string; manifest: YarnClassicManifest }> {

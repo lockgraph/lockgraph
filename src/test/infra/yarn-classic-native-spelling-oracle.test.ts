@@ -68,4 +68,29 @@ describe('yarn-classic native spelling oracle', () => {
       expect(replayAccepted(root)).toBe(native)
     })
   })
+
+  it('accepts a root and a workspace member that share a name@version', () => {
+    withProject('lockgraph-yarn-classic-shared-name-', root => {
+      // yarn requires `private` on a workspace root; lockgraph's Manifest does not model it.
+      const manifests: Record<string, Manifest & { private?: boolean }> = {
+        '': {
+          name: 'dup',
+          version: '1.0.0',
+          private: true,
+          workspaces: ['cli', 'a'],
+          devDependencies: { 'left-pad': 'file:./vendor/left-pad' },
+        },
+        cli: { name: 'dup', version: '1.0.0' },
+        a: { name: 'a', version: '1.0.0', dependencies: { dup: '1.0.0' } },
+      }
+      writeJson(resolve(root, 'vendor/left-pad/package.json'), { name: 'left-pad', version: '1.3.0' })
+      for (const [path, manifest] of Object.entries(manifests)) {
+        writeJson(resolve(root, path, 'package.json'), manifest)
+      }
+      yarn(root)
+      const native = readFileSync(resolve(root, 'yarn.lock'), 'utf8')
+
+      expect(replayAccepted(root, manifests)).toBe(native)
+    })
+  })
 })
