@@ -202,8 +202,22 @@ describe('yarn-classic anchored parse binds workspace members', () => {
 })
 
 const REACT = join(REAL_WORLD, 'facebook-react-main-557e28f')
+const GATSBY = join(REAL_WORLD, 'gatsbyjs-gatsby-master-1f38c85')
 
 describe('yarn-classic anchored parse with every raw workspace manifest', () => {
+  // `packages/gatsby` declares its own `"resolutions": { "graphql": "^16.8.1" }`.
+  // yarn 1 reads `resolutions` from the root only, so the lock keys no
+  // `graphql@^16.8.1`.
+  it('gatsby: a member `resolutions` keys nothing; the lock replays byte-identically', () => {
+    const manifests = manifestTree(GATSBY)
+    expect((manifests['packages/gatsby'] as { resolutions?: Record<string, string> }).resolutions?.graphql).toBe('^16.8.1')
+
+    const output = stringify(parse(lockOf(GATSBY), 'yarn-classic', { manifests }), 'yarn-classic')
+
+    expect(output).not.toContain('graphql@^16.8.1')
+    expect(output).toBe(lockOf(GATSBY))
+  })
+
   // The root pins `"react-is": "npm:react-is"`; `packages/react-test-renderer`
   // declares `react-is: ^19.3.0`, which the `packages/react-is` member (19.3.0)
   // admits. yarn 1 links the member ahead of the root rule and keys no

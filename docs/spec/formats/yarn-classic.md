@@ -257,8 +257,9 @@ the manifests can.
   keeps `"@types/cheerio@0.22.35":` for `"**/@types/cheerio"`, which nothing else
   requests, and microsoft/fluentui@2fa748f keeps
   `swc-loader@0.2.6, swc-loader@^0.2.6:` for its root `swc-loader: 0.2.6` plus the
-  rule `"swc-loader": "^0.2.6"`. A member's `resolutions` anchor nothing; Yarn 1
-  ignores them.
+  rule `"swc-loader": "^0.2.6"`. A member's `resolutions` neither anchor nor
+  bind anything; Yarn 1 ignores them (gatsbyjs/gatsby@1f38c85: `packages/gatsby`
+  pins `graphql: ^16.8.1` and the lock keys no `graphql@^16.8.1`).
 
   > **Measured** · Yarn 1.22.22 · 2026-12-07 · against a local registry: a root
   > rule with no consumer (glob or plain) writes `foo@1.0.0:`; a parent-scoped

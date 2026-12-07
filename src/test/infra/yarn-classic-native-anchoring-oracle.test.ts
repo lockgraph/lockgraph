@@ -90,6 +90,31 @@ describe('yarn-classic native anchoring oracle', () => {
     })
   })
 
+  it('applies no resolutions rule a workspace member declares', () => {
+    withProject('lockgraph-yarn-classic-member-resolutions-', root => {
+      writeJson(resolve(root, 'vendor/dep-1/package.json'), { name: 'dep', version: '1.0.0' })
+      writeJson(resolve(root, 'vendor/dep-2/package.json'), { name: 'dep', version: '2.0.0' })
+
+      const { native, replay } = anchoredReplayAccepted(root, {
+        '': {
+          name: 'member-resolutions-oracle',
+          version: '1.0.0',
+          private: true,
+          workspaces: ['packages/*'],
+          dependencies: { dep: 'file:./vendor/dep-1' },
+        },
+        'packages/a': {
+          name: 'a',
+          version: '1.0.0',
+          resolutions: { dep: 'file:../../vendor/dep-2' },
+        },
+      })
+
+      expect(native).not.toContain('dep-2')
+      expect(replay).toBe(native)
+    })
+  })
+
   it('binds a range the workspace member admits to the member, not a lone out-of-range entry', () => {
     withProject('lockgraph-yarn-classic-member-', root => {
       // The root's `consumer` pulls in a non-workspace `utils@1.1.1`; member `a`

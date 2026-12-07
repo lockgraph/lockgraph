@@ -15,7 +15,7 @@ interface FixtureCorpus {
 const corpora: FixtureCorpus[] = [
   {
     directory: 'real-world',
-    expected: 49,    // +6: excalidraw, cypress, amplify, aws-cdk, fluentui, react yarn-classic monorepos with their manifests
+    expected: 50,    // +7: excalidraw, cypress, amplify, aws-cdk, fluentui, react, gatsby yarn-classic monorepos with their manifests
     include: path => ['bun.lock', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']
       .includes(basename(path)),
     contract: 'production lockfiles',
@@ -115,7 +115,7 @@ describe('same-format fidelity contract — every fixture lockfile', () => {
     120_000,
   )
 
-  it('keeps the explicit fixture census at 186 lockfiles', () => {
-    expect(corpora.reduce((total, corpus) => total + corpus.expected, 0)).toBe(186)
+  it('keeps the explicit fixture census at 187 lockfiles', () => {
+    expect(corpora.reduce((total, corpus) => total + corpus.expected, 0)).toBe(187)
   })
 })

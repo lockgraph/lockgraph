@@ -505,7 +505,14 @@ function captureManifestOverrides(
 ): OverrideConstraint[] {
   const pm = packageManagerFamilyOf(format)
   let captured: OverrideConstraint[] = []
-  for (const key of Object.keys(manifests).sort()) {
+  // Yarn 1 reads `resolutions` from the project root only: a member's own rules
+  // never apply (yarn 1.22.22 keeps both majors when member `b` pins
+  // `semver: ^7.0.0`; gatsby's `packages/gatsby` pins `graphql: ^16.8.1` and the
+  // lock keys no such descriptor).
+  const keys = format === 'yarn-classic'
+    ? Object.keys(manifests).filter(key => key === '')
+    : Object.keys(manifests).sort()
+  for (const key of keys) {
     const manifest = manifests[key]!
     if (manifest.overrides !== undefined && manifest.overrides.length > 0) {
       captured = mergeOverrides(captured, manifest.overrides)
