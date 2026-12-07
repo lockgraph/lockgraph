@@ -176,3 +176,45 @@ describe('yarn-classic anchored parse keeps root resolutions pins', () => {
     expect(output).toMatch(/\nxmlbuilder@~11\.0\.0:\n/)
   })
 })
+
+describe('yarn-classic anchored parse binds workspace members', () => {
+  // `packages/dom-utilities` is `@fluentui/dom-utilities@2.3.10`; `utilities` and
+  // `react-examples` declare it as `^2.3.10`. yarn 1 links the member and writes no
+  // entry for that range; the lock's registry `@fluentui/dom-utilities@1.1.1` serves
+  // only `^1.1.1`.
+  it('fluentui: a range the member admits binds the member, never the registry entry', () => {
+    const manifests = {
+      '': manifestOf(FLUENTUI),
+      'packages/dom-utilities': manifestOf(FLUENTUI, 'packages/dom-utilities'),
+      'packages/utilities': manifestOf(FLUENTUI, 'packages/utilities'),
+      'packages/react-examples': manifestOf(FLUENTUI, 'packages/react-examples'),
+    }
+    const graph = parse(lockOf(FLUENTUI), 'yarn-classic', { manifests })
+    const utilities = [...graph.nodes()].find(node => node.workspacePath === 'packages/utilities')!
+
+    const bound = graph.out(utilities.id).filter(edge => edge.target.startsWith('@fluentui/dom-utilities@'))
+
+    expect(bound.map(edge => [edge.target, edge.attributes?.range])).toEqual([['@fluentui/dom-utilities@2.3.10', '^2.3.10']])
+    const output = stringify(graph, 'yarn-classic', { strict: false })
+    expect(output).toContain('\n"@fluentui/dom-utilities@^1.1.1":\n  version "1.1.1"\n')
+    expect(output).not.toContain('@fluentui/dom-utilities@^2.3.10')
+  })
+})
+
+const REACT = join(REAL_WORLD, 'facebook-react-main-557e28f')
+
+describe('yarn-classic anchored parse with every raw workspace manifest', () => {
+  // The root pins `"react-is": "npm:react-is"`; `packages/react-test-renderer`
+  // declares `react-is: ^19.3.0`, which the `packages/react-is` member (19.3.0)
+  // admits. yarn 1 links the member ahead of the root rule and keys no
+  // `react-is@^19.3.0`.
+  it('react: a range the member admits stays off the pinned entry; the lock replays byte-identically', () => {
+    const manifests = manifestTree(REACT)
+    expect((manifests[''] as { resolutions?: Record<string, string> }).resolutions?.['react-is']).toBe('npm:react-is')
+
+    const output = stringify(parse(lockOf(REACT), 'yarn-classic', { manifests }), 'yarn-classic')
+
+    expect(output).not.toContain('react-is@^19.3.0')
+    expect(output).toBe(lockOf(REACT))
+  })
+})

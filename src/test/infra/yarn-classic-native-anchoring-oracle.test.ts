@@ -68,4 +68,53 @@ describe('yarn-classic native anchoring oracle', () => {
       expect(replay).toBe(native)
     })
   })
+
+  it('binds a range the workspace member admits to the member ahead of a root resolutions rule', () => {
+    withProject('lockgraph-yarn-classic-member-rule-', root => {
+      writeJson(resolve(root, 'vendor/utils-1/package.json'), { name: 'utils', version: '1.1.1' })
+
+      const { native, replay } = anchoredReplayAccepted(root, {
+        '': {
+          name: 'member-rule-oracle',
+          version: '1.0.0',
+          private: true,
+          workspaces: ['packages/*'],
+          resolutions: { utils: 'file:./vendor/utils-1' },
+        },
+        'packages/utils': { name: 'utils', version: '2.3.10' },
+        'packages/a': { name: 'a', version: '1.0.0', dependencies: { utils: '^2.3.10' } },
+      })
+
+      expect(native).not.toContain('utils@^2.3.10')
+      expect(replay).toBe(native)
+    })
+  })
+
+  it('binds a range the workspace member admits to the member, not a lone out-of-range entry', () => {
+    withProject('lockgraph-yarn-classic-member-', root => {
+      // The root's `consumer` pulls in a non-workspace `utils@1.1.1`; member `a`
+      // declares `utils@^2.3.10`, which only the workspace member at 2.3.10 admits.
+      writeJson(resolve(root, 'vendor/utils-1/package.json'), { name: 'utils', version: '1.1.1' })
+      writeJson(resolve(root, 'vendor/consumer/package.json'), {
+        name: 'consumer',
+        version: '1.0.0',
+        dependencies: { utils: `file:${resolve(root, 'vendor/utils-1')}` },
+      })
+
+      const { native, replay } = anchoredReplayAccepted(root, {
+        '': {
+          name: 'member-oracle',
+          version: '1.0.0',
+          private: true,
+          workspaces: ['packages/*'],
+          dependencies: { consumer: 'file:./vendor/consumer' },
+        },
+        'packages/utils': { name: 'utils', version: '2.3.10' },
+        'packages/a': { name: 'a', version: '1.0.0', dependencies: { utils: '^2.3.10' } },
+      })
+
+      expect(native).not.toContain('utils@^2.3.10')
+      expect(replay).toBe(native)
+    })
+  })
 })

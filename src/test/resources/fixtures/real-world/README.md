@@ -127,13 +127,17 @@ commit.
 | `aws-amplify-amplify-js-main-00713e1` | `https://github.com/aws-amplify/amplify-js` | `00713e1e4f39ab6d8b202710bc662c72aaba5eac` | `yarn.lock`, root `package.json` | `yarn-classic` (v1) |
 | `aws-aws-cdk-main-5b19ac5` | `https://github.com/aws/aws-cdk` | `5b19ac5be5131d92dcf388a8f6a927cf634cab89` | `yarn.lock`, root `package.json` | `yarn-classic` (v1) |
 | `microsoft-fluentui-master-2fa748f` | `https://github.com/microsoft/fluentui` | `2fa748f31bf941ddf1be8328c375b84e5e9dda28` | `yarn.lock`, root and `packages/{dom-utilities,utilities,react-examples}/package.json` | `yarn-classic` (v1) |
+| `facebook-react-main-557e28f` | `https://github.com/facebook/react` | `557e28fae7cbd4cf2714d556f6d8a3a42f7d8ce2` | `yarn.lock` + all 40 workspace `package.json` | `yarn-classic` (v1) |
 
 cypress's root `resolutions` include nested pins the lock does not follow
 (`**/graphql-config/minimatch`), and its `cli/package.json` declares
 `"workspaces": { "nohoist": [...] }` with no `packages`. Each root also pins a
 package through `resolutions` that the lock keys by the pin alone (cypress
 `@types/cheerio`, amplify `xml2js`, aws-cdk `colors`) or merges with a consumer's
-range (fluentui `swc-loader`).
+range (fluentui `swc-loader`). fluentui's `packages/dom-utilities` is a workspace
+member at 2.3.10 next to a registry `@fluentui/dom-utilities@1.1.1` entry.
+react's root pins `react-is` while its `react-is@19.3.0` member serves
+`react-test-renderer`'s `^19.3.0`.
 
 See [findings.md](./findings.md) for the per-fixture cross-family probe
 catalogue.

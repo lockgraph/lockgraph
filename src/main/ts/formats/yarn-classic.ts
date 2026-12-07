@@ -2541,6 +2541,21 @@ function resolveManifestTarget(
   const exact = specIndex.get(`${name}@${range}`)
   if (exact !== undefined) return exact
 
+  // yarn 1 links a workspace member whose version the declared range admits, ahead
+  // of any registry entry of the same name AND of a root `resolutions` rule for it:
+  // yarn 1.22.22 links `utils@^2.3.10` to a member at 2.3.10 while the lock holds a
+  // registry `utils@1.1.1` (fluentui `@fluentui/dom-utilities`), and keys no
+  // `utils@^2.3.10` even under a root rule `"utils": "1.1.1"` (react: the root
+  // pins `react-is`, the `react-is@19.3.0` member takes `^19.3.0`). A range the
+  // member does not admit falls to the rule. An entry keyed by the exact descriptor
+  // (above) still wins, since that is yarn's recorded choice. The member may be
+  // synthesized in this same pass, so its id comes from the manifest.
+  const member = memberManifests.get(name)
+  if (member !== undefined) {
+    const v = classicWorkspaceVersion(member.manifest)
+    if (range === v || satisfiesSafe(v, range)) return serializeNodeId(name, v, [])
+  }
+
   // Override-map forced link — the same rung the parse-time edge resolver uses: an
   // authoritative `resolutions` pin beats semver inference and binds a
   // NON-satisfying declared range (e.g. `csstype@^3.1.3` pinned to `3.0.9`, which
@@ -2554,18 +2569,13 @@ function resolveManifestTarget(
     }
   }
 
-  // A SIBLING workspace member synthesized in THIS same enrich pass has no lock
-  // entry yet, so `specIndex`/`byName` miss it. Resolve to its known id when the
-  // declared range admits the member version (exact, or a satisfied semver range).
-  // Guard on `byName` being empty so an on-disk lock entry always wins.
-  const member = memberManifests.get(name)
-  if (member !== undefined && graph.byName(name).length === 0) {
-    const v = classicWorkspaceVersion(member.manifest)
-    if (range === v || semver.satisfies(v, range)) return `${name}@${v}`
-  }
-
+  // Otherwise only a node the range admits. A lone same-name candidate outside a
+  // semver range is not what yarn installed for this declaration.
   const candidates = graph.byName(name)
-  if (candidates.length === 1) return candidates[0]
+  const admitted = semver.validRange(range) === null
+    ? candidates
+    : candidates.filter(id => satisfiesSafe(graph.getNode(id)?.version ?? '', range))
+  if (admitted.length === 1) return admitted[0]
   return candidates.find(id => graph.getNode(id)?.version === range)
 }
 

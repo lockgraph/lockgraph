@@ -270,6 +270,24 @@ the manifests can.
 - An entry-key descriptor is kept while an anchor or a live dependency edge
   requests it. An edge governed by a `resolutions` pin requests the descriptor its
   consumer declared, which is the key Yarn keeps.
+- A root or member declaration binds to a **workspace member** whose version its
+  range admits, ahead of any registry entry of the same name and ahead of a root
+  `resolutions` rule for that name: Yarn 1 links the member and writes no entry
+  for that range. Only a range the member does not admit falls to the rule
+  (facebook/react@557e28f: the root pins `"react-is": "npm:react-is"`, and
+  `react-test-renderer`'s `react-is: ^19.3.0` links the 19.3.0 member). Otherwise a
+  declaration binds only an entry the range admits, never a lone same-name entry
+  outside a semver range.
+
+  > **Measured** · Yarn 1.22.22 · 2026-12-07 · member `utils@2.3.10` with the
+  > registry holding only `utils@1.1.1`: `utils@^2.3.10` links `packages/utils`
+  > and writes no entry; `utils@^1.0.0` writes `utils@^1.0.0:` at 1.1.1. With a
+  > root rule `"utils": "1.1.1"` (plain or `**/`), `utils@^2.3.10` still keys
+  > nothing while `utils@^1.0.0` joins the rule's entry
+  > (`utils@1.1.1, utils@^1.0.0:`); a write-enabled reinstall leaves each lock
+  > byte-unchanged.
+  > lockgraph ≤ 0.9.3 bound fluentui's `@fluentui/dom-utilities@^2.3.10` (member
+  > at 2.3.10) to the registry's 1.1.1 entry and keyed it there.
 - A `resolutions` pin keys only an entry that satisfies it. A lock can lag its
   rules: cypress-io/cypress@1152c0d declares
   `"**/graphql-config/minimatch": "3.1.3"` while `graphql-config` still binds
