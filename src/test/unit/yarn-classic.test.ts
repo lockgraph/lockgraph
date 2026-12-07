@@ -1673,6 +1673,14 @@ describe('quoteDepName', () => {
     expect(quoteDepName('lodash')).toBe('lodash')
     expect(quoteDepName('weird name')).toBe('"weird name"')
   })
+
+  it('quotes a name that begins with a digit or with true/false, as yarn 1 does', () => {
+    // yarn's tokenizer reads a bare `7zip-bin` as the number 7 and refuses the lock.
+    expect(quoteDepName('7zip-bin')).toBe('"7zip-bin"')
+    expect(quoteDepName('true-case-path')).toBe('"true-case-path"')
+    expect(quoteDepName('falsey')).toBe('"falsey"')
+    expect(quoteDepName('trucolor')).toBe('trucolor')
+  })
 })
 
 describe('stringifyEntryKey', () => {

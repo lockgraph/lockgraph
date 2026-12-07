@@ -100,3 +100,17 @@ describe('yarn-classic monorepo round trip with the full manifest tree', () => {
     expect(duplicateDescriptors(output)).toEqual([])
   })
 })
+
+describe('yarn-classic monorepo round trip on yarn 1 spellings', () => {
+  // cypress depends on `7zip-bin`. yarn 1 quotes a dependency name that begins with a
+  // digit (`"7zip-bin" "~5.2.0"`); left bare, its tokenizer reads the number 7 and
+  // refuses the whole lock, while lockgraph's own parser accepts either spelling.
+  it('cypress: parse without manifests replays the lock byte-identically', () => {
+    const input = lockOf(CYPRESS)
+
+    const output = stringify(parse(input, 'yarn-classic'), 'yarn-classic')
+
+    expect(output).toContain('\n    "7zip-bin" "~5.2.0"\n')
+    expect(output).toBe(input)
+  })
+})

@@ -502,6 +502,20 @@ package name" would mint a phantom `~5.26.4@<version>` node).
     `is-empty latest` (letter-start, no special char) emits **bare**, while
     `chalk "^2.4.2"` / `foo "1.0.0"` / `x "npm:y@^1"` stay quoted. Emitting every
     value quoted over-quotes the letter-start (dist-tag) case vs real yarn (#107).
+  - **Dependency-block NAMES obey the same rule too.** The name before the range
+    goes through the same `maybeWrap`, so `"7zip-bin" "~5.2.0"` and
+    `"true-case-path" "^2.2.1"` are quoted even though the name is otherwise
+    bare, while `lodash "^4.17.21"` stays bare. Left bare, yarn's tokenizer reads
+    `7zip-bin` as the number 7 and refuses the whole lock with `Unknown token`.
+    lockgraph's own parser accepts either spelling, so its reparse check cannot
+    see this; only yarn can.
+
+    > **Measured** · Yarn 1.22.22 · 2026-12-07 · `shouldWrapKey` predicts the
+    > quoting of all 289,977 dependency-block lines in 162 real yarn 1 locks. A
+    > lock yarn wrote with `"7zip-bin" "file:…"` installs under
+    > `--frozen-lockfile --offline`; the same lock with the name bare fails with a
+    > tokenizer error. lockgraph ≤ 0.9.2 wrote such names bare on every re-emit,
+    > so a plain round trip of cypress's lock came back unreadable to yarn.
   - Crucially the trigger class is **narrow**: `^`, `~`, `>`, `<`, `=`, `*`, `|`,
     `#`, `?`, `&`, `!`, `'`, backtick, and `{}` are **not** triggers, so a bare
     range descriptor such as `amdefine@>=0.0.4:`, `acorn@^8.5.0:`, or a bare

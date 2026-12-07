@@ -1417,10 +1417,15 @@ export function mustQuoteSpec(spec: string): boolean {
     || !ENTRY_KEY_LEADING_ALPHA_RE.test(spec)
 }
 
+// yarn 1 runs a dependency name through the same `shouldWrapKey` as an entry
+// descriptor, so a name that begins with a digit or with `true`/`false` is quoted
+// even though it is otherwise bare: `"7zip-bin" "~5.2.0"`, `"true-case-path"
+// "^2.2.1"`. Left bare, yarn's tokenizer reads `7zip-bin` as the number 7 and
+// refuses the whole lock; lockgraph's own parser accepts either spelling, so only
+// yarn can tell. Measured on 162 real yarn 1 locks: the rule matches all 289,977
+// dependency lines.
 export function quoteDepName(name: string): string {
-  return name.startsWith('@') || !BARE_DEP_NAME_RE.test(name)
-    ? `"${escapeQuoted(name)}"`
-    : name
+  return mustQuoteSpec(name) ? `"${escapeQuoted(name)}"` : name
 }
 
 // yarn-classic stringify round-trips any URL-shaped PM-native
