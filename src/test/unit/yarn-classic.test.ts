@@ -1042,6 +1042,22 @@ describe('yarn-classic — modify', () => {
 })
 
 describe('yarn-classic — enrich', () => {
+  // yarn 1.22.22 writes `foo@2.0.0:` for a root `"bar/foo": "2.0.0"` rule even when
+  // no `bar` is installed: every root rule is a request of the root's own.
+  it('keeps an entry only a parent-scoped root resolutions rule requests', () => {
+    const lock = CLASSIC_HEADER
+      + 'foo@2.0.0:\n'
+      + '  version "2.0.0"\n'
+      + '  resolved "https://registry.yarnpkg.com/foo/-/foo-2.0.0.tgz#0000000000000000000000000000000000000001"\n'
+    const manifests = { '': { name: 'root', version: '1.0.0', resolutions: { 'bar/foo': '2.0.0' } } }
+
+    const { graph, diagnostics } = enrich(parse(lock), undefined, { manifests })
+
+    expect(diagnostics).toEqual([])
+    expect(graph.getNode('foo@2.0.0')).toBeDefined()
+    expect(stringify(graph)).toBe(lock)
+  })
+
   it('anchors a root that shares a member name@version nameless, as yarn 1 does', () => {
     // yarn 1.22.22 links `node_modules/dup` to `cli/` and never resolves a name to
     // the root, so the member keeps the name and the root gives it up.

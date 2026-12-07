@@ -124,10 +124,16 @@ commit.
 | --- | --- | --- | --- | --- |
 | `excalidraw-excalidraw-master-3372149` | `https://github.com/excalidraw/excalidraw` | `33721492771919e8569964fe0b034a9cf7f25955` | `yarn.lock` + all 11 `package.json` | `yarn-classic` (v1) |
 | `cypress-io-cypress-develop-1152c0d` | `https://github.com/cypress-io/cypress` | `1152c0d5c05d5fb71c57f531f4dd2163d3734ed1` | `yarn.lock`, root and `cli/package.json` | `yarn-classic` (v1) |
+| `aws-amplify-amplify-js-main-00713e1` | `https://github.com/aws-amplify/amplify-js` | `00713e1e4f39ab6d8b202710bc662c72aaba5eac` | `yarn.lock`, root `package.json` | `yarn-classic` (v1) |
+| `aws-aws-cdk-main-5b19ac5` | `https://github.com/aws/aws-cdk` | `5b19ac5be5131d92dcf388a8f6a927cf634cab89` | `yarn.lock`, root `package.json` | `yarn-classic` (v1) |
+| `microsoft-fluentui-master-2fa748f` | `https://github.com/microsoft/fluentui` | `2fa748f31bf941ddf1be8328c375b84e5e9dda28` | `yarn.lock`, root and `packages/{dom-utilities,utilities,react-examples}/package.json` | `yarn-classic` (v1) |
 
 cypress's root `resolutions` include nested pins the lock does not follow
 (`**/graphql-config/minimatch`), and its `cli/package.json` declares
-`"workspaces": { "nohoist": [...] }` with no `packages`.
+`"workspaces": { "nohoist": [...] }` with no `packages`. Each root also pins a
+package through `resolutions` that the lock keys by the pin alone (cypress
+`@types/cheerio`, amplify `xml2js`, aws-cdk `colors`) or merges with a consumer's
+range (fluentui `swc-loader`).
 
 See [findings.md](./findings.md) for the per-fixture cross-family probe
 catalogue.

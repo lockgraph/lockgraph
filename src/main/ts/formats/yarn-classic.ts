@@ -41,6 +41,7 @@ import {
   unknownResolutionDiagnostic,
 } from '../recipe/diagnostics.ts'
 import { distTagResolve, overrideTargetFor, semverResolve, type SemverCandidate } from '../recipe/descriptor-resolve.ts'
+import { captureOverrides } from '../recipe/overrides.ts'
 import {
   parse as parseResolutionRecipe,
   registryTarballUrl,
@@ -154,6 +155,13 @@ interface YarnClassicSidecar {
   /** Manifests supplied the complete root/workspace request set, so entry keys
    * are projected from live graph edges instead of preserving unowned specs. */
   rootDescriptorsAnchored?: true
+  /** The ROOT's `resolutions` rules (pattern → pin), as the anchoring manifests
+   * declared them. yarn 1 resolves every rule as a request of the root's own, with
+   * or without a consumer, and keys the pinned entry by `<name>@<pin>`; an anchored
+   * emit therefore keeps each descriptor on the entry that owns it. Not node-keyed:
+   * ownership is decided at emit, so a pin survives prune and rekey without
+   * bookkeeping. */
+  rootResolutions?: Record<string, string>
   /** Per-NodeId verbatim unknown entry-field lines (see YarnClassicEntry.extras),
    *  for round-trip re-emit. */
   entryExtras?: Map<string, string[]>
@@ -401,14 +409,27 @@ export function enrich(
   const specIndex = specIndexOfGraph(graph, sidecar)
   const plan = planClassicEnrich(graph, rootNodeId, rootManifest, memberManifests, specIndex, options.overrides ?? [])
   const enriched = isClassicEnrichPlanEmpty(plan) ? graph : applyClassicEnrichPlan(graph, plan)
+  const rootResolutions = rootResolutionRules(options.manifests[''])
+  const rootResolutionSpecs = resolutionDescriptorsOf(rootResolutions)
   const anchoredSidecar: YarnClassicSidecar = {
     ...(sidecar ?? { entrySpecs: new Map() }),
     rootDescriptorsAnchored: true,
+    ...(rootResolutions === undefined ? {} : { rootResolutions }),
   }
   const anchored = withSidecarPropagation(enriched, anchoredSidecar)
-  const seeds = Array.from(anchored.nodes())
+  const workspaceSeeds = Array.from(anchored.nodes())
     .filter(node => node.workspacePath !== undefined)
     .map(node => node.id)
+  // Every root `resolutions` pin is a request of the root's own, with or without
+  // a consumer (cypress `**/@types/cheerio`, amplify `xml2js`): its entry and the
+  // closure under it are live. Only once a root or member anchors the graph.
+  const seeds = workspaceSeeds.length === 0 ? workspaceSeeds : [
+    ...workspaceSeeds,
+    ...rootResolutionSpecs.flatMap(descriptor => {
+      const owner = specIndex.get(descriptor)
+      return owner === undefined || anchored.getNode(owner) === undefined ? [] : [owner]
+    }),
+  ]
   // An empty manifest map supplies no reachability authority. Match generic
   // optimize's rootless guard: without at least one materialised root/member,
   // retaining the parsed graph is safer than treating every entry as stale.
@@ -1031,6 +1052,7 @@ function remapSidecar(
     sidecar.rootDescriptorsAnchored,
     entryGroups,
     sidecar.endsWithNewline,
+    sidecar.rootResolutions,
   )
 }
 
@@ -1837,6 +1859,40 @@ function followsOverridePin(node: Node, pin: string): boolean {
 
 // === Serialize helpers ======================================================
 
+/**
+ * The root `resolutions` descriptors a node keys under. Each `<name>@<pin>` belongs
+ * to exactly one node, as it does in yarn's own lock: the one whose on-disk key
+ * already holds it, else the highest version that follows the pin (a node minted
+ * after parse).
+ */
+function rootResolutionSpecsOwnedBy(graph: Graph, sidecar: YarnClassicSidecar, node: Node): string[] {
+  const owned: string[] = []
+  for (const descriptor of resolutionDescriptorsOf(sidecar.rootResolutions)) {
+    const { name, spec: pin } = parseSpec(descriptor)
+    if (pin === undefined || name !== node.name) continue
+    if (resolutionSpecOwner(graph, sidecar, name, pin, descriptor) === node.id) owned.push(descriptor)
+  }
+  return owned
+}
+
+function resolutionSpecOwner(
+  graph: Graph,
+  sidecar: YarnClassicSidecar,
+  name: string,
+  pin: string,
+  descriptor: string,
+): string | undefined {
+  const candidates = graph.byName(name)
+  const recorded = candidates.find(id => sidecar.entrySpecs.get(id)?.includes(descriptor) === true)
+  if (recorded !== undefined) return recorded
+  return candidates
+    .map(id => graph.getNode(id))
+    .filter((candidate): candidate is Node => candidate !== undefined && followsOverridePin(candidate, pin))
+    .sort((left, right) => (semver.valid(left.version) && semver.valid(right.version)
+      ? semver.rcompare(left.version, right.version)
+      : cmpUtf16(right.version, left.version)))[0]?.id
+}
+
 function entrySpecsOfNode(graph: Graph, node: Node): string[] {
   // An npm-aliased edge uses alias identity for its descriptor and keys it under
   // the ALIAS, not the node's actual name (`<alias>@npm:<target>@<range>`); the
@@ -1904,7 +1960,9 @@ function entrySpecsOfNode(graph: Graph, node: Node): string[] {
   // cannot resurrect a removed dependency edge.
   const sidecar = sidecarByGraph.get(graph)
   if (sidecar?.rootDescriptorsAnchored === true) {
-    return Array.from(new Set(liveSpecs)).sort(cmpUtf16)
+    const specs = new Set(liveSpecs)
+    for (const descriptor of rootResolutionSpecsOwnedBy(graph, sidecar, node)) specs.add(descriptor)
+    return Array.from(specs).sort(cmpUtf16)
   }
   const sidecarSpecs = sidecar?.entrySpecs.get(node.id) ?? []
   const union = new Set<string>(liveSpecs)
@@ -2163,6 +2221,51 @@ function rootManifestOf(
   if (root?.name === undefined || !memberManifests.has(root.name)) return root
   const { name: _shadowed, ...nameless } = root
   return nameless
+}
+
+/**
+ * The root's `resolutions` rules (pattern → pin), as the anchoring manifest
+ * declares them. yarn 1.22.22 resolves each as a root request: with no consumer (a
+ * lone glob rule pinning foo to 1.0.0 writes `foo@1.0.0:`), with a parent that is
+ * not installed (`"bar/foo": "2.0.0"`), and merged into the consumers' key when they
+ * share the resolution (`foo@2.0.0, foo@^1.0.0:`). Only the root's rules count; yarn
+ * 1 ignores a member's.
+ */
+function rootResolutionRules(root: YarnClassicManifest | undefined): Record<string, string> | undefined {
+  if (root === undefined) return undefined
+  // A caller passes `resolutions` as package.json spells it; a normalized manifest
+  // carries the verbatim block, or only its canonical rules.
+  const carriers = root as {
+    resolutions?: unknown
+    native?: { yarnResolutions?: Record<string, string> }
+    overrides?: readonly OverrideConstraint[]
+  }
+  const raw = carriers.native?.yarnResolutions ?? carriers.resolutions
+  if (raw !== null && typeof raw === 'object') {
+    const rules = Object.fromEntries(Object.entries(raw).filter((rule): rule is [string, string] => typeof rule[1] === 'string'))
+    return Object.keys(rules).length === 0 ? undefined : rules
+  }
+  const canonical = carriers.overrides ?? []
+  if (canonical.length === 0) return undefined
+  return Object.fromEntries(canonical.map(rule => [
+    rule.parentPath === undefined || rule.parentPath.length === 0
+      ? rule.package
+      : `${rule.parentPath.join('/')}/${rule.package}`,
+    rule.to,
+  ]))
+}
+
+/** `<name>@<pin>` for every rule, whatever its scope. */
+function resolutionDescriptorsOf(rules: Record<string, string> | undefined): string[] {
+  if (rules === undefined) return []
+  const captured = captureOverrides(rules, 'yarn').canonical
+  return [...new Set(captured.map(rule => `${rule.package}@${rule.to}`))].sort(cmpUtf16)
+}
+
+/** The root `resolutions` rules an anchored graph was read with (strict reparse). */
+export function rootResolutionsOf(graph: Graph): Record<string, string> | undefined {
+  const rules = sidecarByGraph.get(graph)?.rootResolutions
+  return rules === undefined ? undefined : { ...rules }
 }
 
 function memberManifestsByName(manifests: Record<string, YarnClassicManifest>): Map<string, { path: string; manifest: YarnClassicManifest }> {
@@ -2540,6 +2643,7 @@ function pruneSidecar(sidecar: YarnClassicSidecar, graph: Graph): YarnClassicSid
     sidecar.rootDescriptorsAnchored,
     entryGroups,
     sidecar.endsWithNewline,
+    sidecar.rootResolutions,
   )
 }
 
@@ -2725,9 +2829,13 @@ function buildSidecar(
   rootDescriptorsAnchored: true | undefined = undefined,
   entryGroups: Map<string, string[][]> | undefined = undefined,
   endsWithNewline: false | undefined = undefined,
+  rootResolutions: Record<string, string> | undefined = undefined,
 ): YarnClassicSidecar {
   const sidecar: YarnClassicSidecar = { entrySpecs }
   if (rootDescriptorsAnchored === true) sidecar.rootDescriptorsAnchored = true
+  if (rootResolutions !== undefined && Object.keys(rootResolutions).length > 0) {
+    sidecar.rootResolutions = { ...rootResolutions }
+  }
   if (entryGroups !== undefined && entryGroups.size > 0) sidecar.entryGroups = entryGroups
   if (endsWithNewline === false) sidecar.endsWithNewline = false
   if (entryExtras !== undefined && entryExtras.size > 0) sidecar.entryExtras = entryExtras
@@ -2746,6 +2854,7 @@ function isEmptySidecar(sidecar: YarnClassicSidecar): boolean {
     && (sidecar.unresolvedDeps?.size ?? 0) === 0
     && (sidecar.globalDirectives?.length ?? 0) === 0
     && sidecar.rootDescriptorsAnchored !== true
+    && Object.keys(sidecar.rootResolutions ?? {}).length === 0
 }
 
 function parseGlobalDirective(line: string): YarnClassicGlobalDirective {

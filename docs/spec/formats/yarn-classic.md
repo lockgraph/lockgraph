@@ -250,6 +250,23 @@ the manifests can.
   descriptor it declares. `peerDependencies` anchor nothing: Yarn 1 does not
   install peers, so a peer range never becomes an entry key, never keeps one, and
   never keeps a package reachable.
+- Every rule in the **root's** `resolutions` anchors `<name>@<pin>` as a request
+  of the root's own, whatever its scope (`**/x`, `x`, `parent/x`, scoped names),
+  and whether or not anything depends on the package. The pinned entry and its
+  closure stay live and keep that descriptor in their key: cypress-io/cypress@1152c0d
+  keeps `"@types/cheerio@0.22.35":` for `"**/@types/cheerio"`, which nothing else
+  requests, and microsoft/fluentui@2fa748f keeps
+  `swc-loader@0.2.6, swc-loader@^0.2.6:` for its root `swc-loader: 0.2.6` plus the
+  rule `"swc-loader": "^0.2.6"`. A member's `resolutions` anchor nothing; Yarn 1
+  ignores them.
+
+  > **Measured** · Yarn 1.22.22 · 2026-12-07 · against a local registry: a root
+  > rule with no consumer (glob or plain) writes `foo@1.0.0:`; a parent-scoped
+  > rule whose parent is not installed writes `foo@2.0.0:`; a rule over a
+  > consumer's range writes `foo@2.0.0, foo@^1.0.0:`; a rule naming a package the
+  > registry lacks fails the install. lockgraph ≤ 0.9.3 pruned the rule-only entries
+  > (amplify `xml2js@0.5.0` with `sax` and `xmlbuilder`, aws-cdk `colors@1.4.0`,
+  > cypress `@types/cheerio@0.22.35`) and dropped fluentui's `swc-loader@^0.2.6`.
 - An entry-key descriptor is kept while an anchor or a live dependency edge
   requests it. An edge governed by a `resolutions` pin requests the descriptor its
   consumer declared, which is the key Yarn keeps.

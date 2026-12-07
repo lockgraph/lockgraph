@@ -1304,5 +1304,14 @@ function classicManifestsOfGraph(graph: Graph): Record<string, Manifest> {
       ...(Object.keys(peerDependencies).length === 0 ? {} : { peerDependencies }),
     }
   }
+  // The root's `resolutions` pins are requests of its own that no edge records;
+  // without them the reparse would prune an entry only a pin keeps (cypress
+  // `@types/cheerio`). The rules are the ones the source parse read, so override
+  // binding cannot diverge.
+  const yarnResolutions = yarnClassic.rootResolutionsOf(graph)
+  const root = manifests['']
+  if (root !== undefined && yarnResolutions !== undefined) {
+    manifests[''] = { ...root, native: { yarnResolutions } }
+  }
   return manifests
 }

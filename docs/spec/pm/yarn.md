@@ -80,6 +80,12 @@ only, so a member may carry the root's own name: cypress's `/` and `cli/` are bo
 Yarn 1.22.22 installs that shape, lists only the member in `yarn workspaces info`,
 and links `node_modules/<name>` to the member (measured 2026-12-07).
 
+Every rule in the root's `resolutions` is resolved as a request of the root's
+own, with or without a consumer and whatever its scope, and its entry is keyed by
+`<name>@<pin>` (merged with consumers' ranges that share the resolution). A
+member's `resolutions` are ignored (Yarn 1.22.22, measured 2026-12-07 against a
+local registry).
+
 An entry nothing requests is tolerated but not kept: `--frozen-lockfile` accepts a
 lock that carries one and leaves the file untouched, while a plain `yarn install`
 rewrites the lock without it (Yarn 1.22.22, measured 2026-12-07 with a `file:`

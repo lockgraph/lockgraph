@@ -130,3 +130,49 @@ describe('yarn-classic monorepo round trip on yarn 1 spellings', () => {
     expect(duplicateDescriptors(stringify(graph, 'yarn-classic', { strict: false }))).toEqual([])
   })
 })
+
+const AMPLIFY = join(REAL_WORLD, 'aws-amplify-amplify-js-main-00713e1')
+const AWS_CDK = join(REAL_WORLD, 'aws-aws-cdk-main-5b19ac5')
+const FLUENTUI = join(REAL_WORLD, 'microsoft-fluentui-master-2fa748f')
+
+const manifestOf = (dir: string, path = ''): Manifest =>
+  JSON.parse(readFileSync(join(dir, path, 'package.json'), 'utf8')) as Manifest
+
+/** An anchored parse: the caller supplies the manifests, which decide liveness. */
+function anchoredRoundTrip(dir: string, manifests: Record<string, Manifest>): { output: string; diagnostics: Diagnostic[] } {
+  const diagnostics: Diagnostic[] = []
+  const graph = parse(lockOf(dir), 'yarn-classic', { manifests, onDiagnostic: d => diagnostics.push(d) })
+  return { output: stringify(graph, 'yarn-classic', { strict: false }), diagnostics }
+}
+
+const unrequested = (diagnostics: Diagnostic[]): unknown[] =>
+  diagnostics.filter(d => d.code === 'YARN_CLASSIC_ROOT_DESCRIPTOR_UNREQUESTED').map(d => d.subject)
+
+describe('yarn-classic anchored parse keeps root resolutions pins', () => {
+  // yarn 1 resolves every root `resolutions` rule as a request of the root's own,
+  // whether or not anything depends on the package, and keys the entry by it.
+  it.each([
+    ['cypress', '**/@types/cheerio', CYPRESS, '"@types/cheerio@0.22.35":'],
+    ['amplify', 'xml2js', AMPLIFY, 'xml2js@0.5.0:'],
+    ['aws-cdk', 'colors', AWS_CDK, 'colors@1.4.0:'],
+    ['fluentui', 'swc-loader', FLUENTUI, 'swc-loader@0.2.6, swc-loader@^0.2.6:'],
+  ])('%s: the entry pinned by `%s` survives with its key', (_name, rule, dir, header) => {
+    const root = manifestOf(dir)
+    expect((root as { resolutions?: Record<string, string> }).resolutions?.[rule]).toBeDefined()
+    expect(lockOf(dir)).toContain(`\n${header}\n`)
+
+    const { output, diagnostics } = anchoredRoundTrip(dir, { '': root })
+
+    expect(output).toContain(`\n${header}\n`)
+    const descriptors = header.slice(0, -1).split(', ').map(descriptor => descriptor.replace(/^"|"$/g, ''))
+    expect(unrequested(diagnostics).filter(subject => descriptors.includes(String(subject)))).toEqual([])
+    expect(duplicateDescriptors(output)).toEqual([])
+  })
+
+  it('amplify: the closure under a pinned entry survives with it', () => {
+    const { output } = anchoredRoundTrip(AMPLIFY, { '': manifestOf(AMPLIFY) })
+
+    expect(output).toMatch(/\nsax@>=0\.6\.0:\n/)
+    expect(output).toMatch(/\nxmlbuilder@~11\.0\.0:\n/)
+  })
+})
