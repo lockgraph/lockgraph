@@ -378,13 +378,26 @@ describe('infra: frozen conversion native oracle', () => {
         const files = createNativeLock(adapter, projectFiles(adapter))
         const native = String(files[lockPath(adapter)]!)
         const persisted = publicStringify(publicParse(native, adapter.format), 'lockgraph', { strict: false })
+        // lockgraph writes LF unless the caller asks for CRLF. yarn writes a fresh
+        // lock with `os.EOL`, so yarn 3.1.1 on Windows writes CRLF; the caller
+        // replaying it passes the lock's own line ending.
+        const lineEnding = native.includes('\r\n') ? 'crlf' : 'lf'
 
-        const lockfile = publicStringify(publicParse(persisted, 'lockgraph'), adapter.format)
+        const lockfile = publicStringify(publicParse(persisted, 'lockgraph'), adapter.format, { lineEnding })
 
         expect(lockfile).toBe(native)
         const oracle = runFrozenOracle(denoForwardCandidate(adapter, lockfile), adapter, files)
         expect(oracle.reason).toBeUndefined()
         expect(oracle.receipt?.verification).toBe('frozen-verified')
+        if (lineEnding === 'crlf') {
+          // yarn converts the lock it generates to the EXISTING file's line endings
+          // before comparing (`normalizeLineEndings`), so the default LF replay of a
+          // CRLF lock is accepted unchanged too.
+          const lf = publicStringify(publicParse(persisted, 'lockgraph'), adapter.format)
+          const lfOracle = runFrozenOracle(denoForwardCandidate(adapter, lf), adapter, files)
+          expect(lfOracle.reason).toBeUndefined()
+          expect(lfOracle.receipt?.verification).toBe('frozen-verified')
+        }
       },
       60_000,
     )

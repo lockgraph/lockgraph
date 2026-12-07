@@ -1750,6 +1750,26 @@ describe('lockgraph §H — Berry cache generation', () => {
     expect(viaLockgraph(lock, format)).toBe(lock)
   })
 
+  // A CRLF Berry lock (yarn writes a fresh lock with `os.EOL`, so yarn 3.1.1 on
+  // Windows writes CRLF). lockgraph writes LF unless asked; with the lock's own
+  // line ending the replay is byte-identical, and the default differs only in its
+  // line endings, which yarn's `--immutable` normalizes before comparing.
+  it.each([
+    'yarn-crlf/yarn-berry-v4.lock',
+    'yarn-crlf/yarn-berry-v5.lock',
+    'yarn-crlf/yarn-berry-v6.lock',
+    'yarn-crlf/yarn-berry-v8.lock',
+    'yarn-crlf/yarn-berry-v9.lock',
+  ])('%s replays byte-identically through the lockgraph format with its own CRLF', name => {
+    const lock = fixture(name)
+    const format = publicDetect(lock)!
+    expect(lock).toContain('\r\n')
+    const persisted = publicStringify(publicParse(lock, format), 'lockgraph', { strict: false })
+
+    expect(publicStringify(publicParse(persisted, 'lockgraph'), format, { lineEnding: 'crlf' })).toBe(lock)
+    expect(viaLockgraph(lock, format)).toBe(lock.replace(/\r\n/g, '\n'))
+  })
+
   it('carries a bare checksum generation as an F slot', () => {
     const lock = fixture('peers-multi/yarn-berry-v5.lock')
 

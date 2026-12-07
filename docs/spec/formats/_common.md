@@ -355,7 +355,17 @@ real-world corpus: the only keys that cross the bound are highlight's two
 - **Line endings.** Default `lf`. `crlf` is opt-in via the `lineEnding`
   option for environments that round-trip through CRLF tooling. A CRLF
   input vs LF output is a *style* difference, not a roundtrip failure —
-  the graph is unaffected.
+  the graph is unaffected, and so is yarn's frozen check: yarn converts the
+  lock it generates to the existing file's line endings before comparing
+  (`normalizeLineEndings`), and writes a fresh lock with `os.EOL`, so yarn 3.1.1
+  on Windows writes CRLF. The lockgraph format carries no line ending; a caller
+  that wants the source's bytes passes the source's `lineEnding`.
+
+  > **Measured** · yarn 3.1.1 · 2026-12-07 · `install --immutable` accepts the
+  > native LF lock, the same lock converted to CRLF, and lockgraph's LF replay of
+  > the CRLF lock, each unchanged. Every lockgraph release so far, 0.9.3 included,
+  > writes LF by default on every format; with `lineEnding: 'crlf'` every CRLF
+  > fixture replays byte-identically.
 - **Trailing newline.** Single `\n` (or `\r\n` under `crlf`). Yarn's own
   emitter always trails a newline; we match.
 
