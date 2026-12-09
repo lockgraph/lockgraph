@@ -374,6 +374,32 @@ describe('parse', () => {
     expect(graph.diagnostics().some(d => d.code === 'YARN_BERRY_BAD_ENTRY')).toBe(true)
   })
 
+  it('refuses a lock left with git conflict markers as PARSE_FAILED', () => {
+    let error: unknown
+    try { parseV9(`<<<<<<< HEAD\n${BERRY_V9_HEAD}=======\n${BERRY_V9_HEAD}>>>>>>> main\n`) } catch (caught) { error = caught }
+
+    expect(error).toBeInstanceOf(LockfileError)
+    expect(error).toMatchObject({ code: 'PARSE_FAILED' })
+    expect((error as Error).message).toContain('git conflict markers')
+  })
+
+  it('refuses input that is not SYML as PARSE_FAILED', () => {
+    let error: unknown
+    try { parseV9(`${BERRY_V9_HEAD}"lodash@npm:4.17.21"\n`) } catch (caught) { error = caught }
+
+    expect(error).toBeInstanceOf(LockfileError)
+    expect(error).toMatchObject({ code: 'PARSE_FAILED' })
+    expect((error as Error).message).toContain('not valid SYML')
+  })
+
+  it('refuses an explicit key with an unterminated quote as PARSE_FAILED', () => {
+    let error: unknown
+    try { parseV9(`${BERRY_V9_HEAD}? "foo@npm:1\n:\n  version: 1\n`) } catch (caught) { error = caught }
+
+    expect(error).toBeInstanceOf(LockfileError)
+    expect(error).toMatchObject({ code: 'PARSE_FAILED' })
+  })
+
   it('throws PARSE_FAILED on an entry missing `version`', () => {
     expect(() => parseV9(
       BERRY_V9_HEAD +

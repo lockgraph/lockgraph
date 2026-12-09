@@ -37,7 +37,7 @@ filesystem failure when available. Projection failures may also expose a frozen
 
 | Code | Meaning and usual cause | Remedy |
 |---|---|---|
-| `PARSE_FAILED` | The selected adapter could not parse structurally invalid or truncated input. | Validate the source lockfile and its declared schema/version; use the matching adapter. |
+| `PARSE_FAILED` | The selected adapter could not parse structurally invalid or truncated input, including a lock left with unresolved git conflict markers. | Validate the source lockfile and its declared schema/version; use the matching adapter; resolve a merge before parsing. |
 | `FORMAT_DETECT_FAILED` | Conversion could not identify a supported input format. | Pass `from` explicitly or supply a complete supported lockfile. |
 | `FORMAT_MISMATCH` | Input or requested output contradicts the adapter's schema marker/profile. | Select the adapter that matches the lockfile version or fix the marker. |
 | `CAPABILITY_LACK` | The adapter recognises the format but cannot represent a required schema capability or version. | Use a supported schema/target or preserve the data through `lockgraph`. |

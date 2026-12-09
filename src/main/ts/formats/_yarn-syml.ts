@@ -172,7 +172,13 @@ function tokenize(input: string): Token[] {
     if (stripped !== '' && stripped[pos] === '?' && stripped[pos + 1] === ' ') {
       if (pos % 2 !== 0) throw new SymlParseError('indent must be a multiple of 2', i)
       const indent = pos / 2
-      const key = parseExplicitKey(stripped.slice(pos + 2))
+      let key: string
+      try {
+        key = parseExplicitKey(stripped.slice(pos + 2))
+      } catch (e) {
+        if (e instanceof SymlParseError) throw e
+        throw new SymlParseError((e as Error).message, i)
+      }
 
       // Consume the `:` value-indicator line (the next non-blank line).
       let j = i + 1

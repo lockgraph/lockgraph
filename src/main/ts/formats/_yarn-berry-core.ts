@@ -31,6 +31,7 @@ import { readWorkspaceFileBytes } from './_path.ts'
 import {
   isPlainSymlScalar,
   parse as parseSyml,
+  SymlParseError,
   stringify as stringifySyml,
   type SymlMap,
   type SymlValue,
@@ -992,12 +993,32 @@ function looksLikePatchLocator(raw: string | undefined): boolean {
   return raw !== undefined && raw.includes('@patch:')
 }
 
+// The SYML tokenizer throws its own error class; at the format boundary a lock that
+// is not SYML at all (an unresolved merge leaves `<<<<<<< HEAD` on line 1) is a
+// PARSE_FAILED refusal like any other malformed input, with the tokenizer's
+// line-numbered message kept as the cause.
+function parseLockSyml(input: string): ReturnType<typeof parseSyml> {
+  try {
+    return parseSyml(input)
+  } catch (error) {
+    if (!(error instanceof SymlParseError)) throw error
+    const conflicted = /^(<{7}|={7}|>{7})( |\r?$)/m.test(input)
+    throw new LockfileError({
+      code: 'PARSE_FAILED',
+      message: conflicted
+        ? `the lock contains unresolved git conflict markers; resolve the merge first (${error.message})`
+        : `the lock is not valid SYML: ${error.message}`,
+      cause: error,
+    })
+  }
+}
+
 function createYarnBerryParseContext(
   input: string,
   options: YarnBerryFamilyParseOptions,
   config: YarnBerryFamilyConfig,
 ): YarnBerryParseContext {
-  const ast = parseSyml(input)
+  const ast = parseLockSyml(input)
   return {
     ast,
     metadata: validateMetadata(ast, config),
