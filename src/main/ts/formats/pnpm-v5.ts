@@ -65,6 +65,7 @@
 //
 // §D optimize: prune unreachable from `graph.roots` BFS — verbatim
 
+import { oneEdgePerName } from './_one-edge-per-name.ts'
 import {
   GraphError,
   newBuilder,
@@ -1198,7 +1199,7 @@ function validatePnpmV5Consumer(
     : pnpmV5PackageBlock(packagesMap, consumer, context.nativeKeyById.get(consumer.id))
   if (block === undefined) return
   const blockNames = consumerIsImporter ? PNPM_V5_CONSUMER_BLOCKS : PNPM_V5_PACKAGE_BLOCKS
-  for (const edge of context.graph.out(consumer.id)) {
+  for (const edge of oneEdgePerName(context.graph, context.graph.out(consumer.id))) {
     validatePnpmV5ResolvedEdge(context, consumer, consumerIsImporter, block, blockNames, edge)
   }
 }
@@ -1305,7 +1306,7 @@ function buildImporterEntry(
 
   const importerSpecs = sidecar?.importerSpecifiers.get(importerPath)
 
-  for (const edge of graph.out(node.id)) {
+  for (const edge of oneEdgePerName(graph, graph.out(node.id))) {
     if (edge.kind === 'peer' || edge.kind === 'bundled') continue
     const dst = graph.getNode(edge.dst)
     if (dst === undefined) continue
@@ -1447,7 +1448,7 @@ function buildPackageEntry(
 
   // Inline transitive dependencies.
   const blocks: Record<'dep' | 'optional', Record<string, string>> = { dep: {}, optional: {} }
-  for (const edge of graph.out(representative.id)) {
+  for (const edge of oneEdgePerName(graph, graph.out(representative.id))) {
     if (edge.kind !== 'dep' && edge.kind !== 'optional') continue
     const dst = graph.getNode(edge.dst)
     if (dst === undefined) continue

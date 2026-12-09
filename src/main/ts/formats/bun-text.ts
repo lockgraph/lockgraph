@@ -23,6 +23,7 @@
 // absent (declarative peer-deps live in the inner-block).
 // §D optimize: prune unreachable from `graph.roots()` BFS.
 
+import { oneEdgePerName } from './_one-edge-per-name.ts'
 import {
   GraphError,
   nameOf,
@@ -1451,7 +1452,7 @@ function captureGraphWorkspaceManifest(
   const devDependencies: Record<string, string> = {}
   const optionalDependencies: Record<string, string> = {}
   const peerDependencies: Record<string, string> = {}
-  for (const edge of graph.out(workspaceNode.id)) {
+  for (const edge of oneEdgePerName(graph, graph.out(workspaceNode.id))) {
     const dst = graph.getNode(edge.dst)
     if (dst === undefined) continue
     const range = edge.attrs?.range
@@ -1548,7 +1549,7 @@ export function buildInnerBlock(graph: Graph, node: Node, sidecar: BunTextSideca
   const dependencies: Record<string, string> = {}
   const optionalDependencies: Record<string, string> = {}
   const peerDependencies: Record<string, string> = {}
-  for (const edge of graph.out(node.id)) {
+  for (const edge of oneEdgePerName(graph, graph.out(node.id))) {
     const dst = graph.getNode(edge.dst)
     if (dst === undefined) continue
     const range = edge.attrs?.range

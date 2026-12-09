@@ -38,6 +38,7 @@ import {
   pnpmManifestExtensionFeatureOf,
 } from '../formats/_pnpm-flat-core.ts'
 import { composeConditionsFromPayload } from '../formats/_yarn-berry-core.ts'
+import { keysDependenciesByName, nameCollisionDiagnostics } from '../formats/_one-edge-per-name.ts'
 import { denoDeclarationRangeProjections } from '../formats/_deno-core.ts'
 import { resolveRegistry, type RegistryConfigDialect } from '../registry/config.ts'
 import { discoverRootManifest } from '../convert/input.ts'
@@ -268,6 +269,7 @@ export function stringifyProjected(
       emittedDiagnostics.push(diagnostic)
     })
   }
+  if (keysDependenciesByName(format)) emittedDiagnostics.push(...nameCollisionDiagnostics(graph, format))
   let output: string
   try {
     output = stringifyFormat(format, graph, {

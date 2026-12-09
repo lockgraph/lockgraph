@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { oneEdgePerName } from './_one-edge-per-name.ts'
 import path from 'node:path'
 import semver from 'semver'
 import {
@@ -2749,7 +2750,7 @@ function dependenciesMetaWithOptional(
   verbatim: SymlMap | undefined,
 ): SymlMap | undefined {
   const optionalNames: string[] = []
-  for (const edge of graph.out(node.id, 'optional')) {
+  for (const edge of oneEdgePerName(graph, graph.out(node.id, 'optional'))) {
     const dst = graph.getNode(edge.dst)
     if (dst === undefined) continue
     optionalNames.push(edge.attrs?.alias ?? dst.name)
@@ -2964,7 +2965,7 @@ function entryOfNode(
   // the lock) back into the SAME block so a same-format round-trip is byte-faithful
   // (re-sorted by name with the live edges to match yarn's alphabetical order).
   const dependencies = withUnresolvedDepRefs(
-    edgeBlockOfKinds(graph, node, ['dep', 'dev', 'optional'], config, { emitDiagnostic }),
+    edgeBlockOfKinds(graph, node, ['dep', 'dev', 'optional'], config),
     unresolvedDepRefsOfNode(graph, node.id, 'dependencies'),
   )
   if (dependencies !== undefined) entry['dependencies'] = dependencies
@@ -3173,19 +3174,17 @@ function edgeBlockOfKinds(
     emitDiagnostic?: (diagnostic: Diagnostic) => void
   } = {},
 ): SymlMap | undefined {
-  const edges = kinds.flatMap(kind => graph.out(node.id, kind))
+  const edges = oneEdgePerName(graph, kinds.flatMap(kind => graph.out(node.id, kind)))
   if (edges.length === 0) return undefined
 
   const blockEntries: Array<[string, string]> = []
-  // depName -> dst. A block holds one entry per name. The SAME target reached as
-  // both a `dep` and an `optional` edge is listed once (flagged optional via
-  // dependenciesMeta). A DIFFERENT target under the same name is valid graph
-  // state Berry cannot encode: npm dedupes two copies of `mkdirp@0.5.1` that
-  // resolve `minimist` differently into one node, and a deno root may import
-  // `npm:@types/node@18` and `@22`. The first edge in `graph.out` order (kind,
-  // then destination id) is kept and every other one is reported as dropped, so
-  // strict output refuses and `strict: false` names the edge it lost.
-  const seen = new Map<string, NodeId>()   // depName -> kept dst
+  // A block holds one entry per name. `oneEdgePerName` has already dropped every
+  // dependency edge that would bind a name to a second package (reported once for
+  // the graph by `stringifyProjected`), so a repeated name here is the SAME target
+  // reached as both a `dep` and an `optional` edge, listed once and flagged optional
+  // via dependenciesMeta. Peers sit outside that rule: two peer edges under one
+  // name keep the first and report the other here.
+  const seen = new Map<string, NodeId>()
 
   for (const edge of edges) {
     const entry = dependencyBlockEntry(graph, node, edge, config, options.skipMissingRange === true)
@@ -3195,7 +3194,15 @@ function edgeBlockOfKinds(
       seen.set(entry.name, entry.dst)
       blockEntries.push([entry.name, entry.range])
     } else if (kept !== entry.dst) {
-      options.emitDiagnostic?.(droppedDependencyNameDiagnostic(node.id, edge, entry.name, kept))
+      options.emitDiagnostic?.({
+        code: 'RECIPE_FEATURE_DROPPED',
+        severity: 'warning',
+        subject: { src: node.id, dst: edge.dst, kind: edge.kind },
+        message: `${node.id} names ${entry.name} as both ${kept} and ${edge.dst}; a yarn-berry `
+          + `${edge.kind === 'peer' ? 'peerDependencies' : 'dependencies'} block holds one entry per name, `
+          + `so the edge to ${edge.dst} is dropped`,
+        data: { feature: 'dependency-name-collision', name: entry.name, kept, dropped: edge.dst },
+      })
     }
   }
 
@@ -3240,22 +3247,6 @@ function dependencyBlockEntry(
     name,
     range: emittedRangeOfEdge(edge.kind, range, config, aliased, preserveExplicitNpm),
     dst: edge.dst,
-  }
-}
-
-function droppedDependencyNameDiagnostic(
-  source: NodeId,
-  edge: Edge,
-  name: string,
-  kept: NodeId,
-): Diagnostic {
-  return {
-    code: 'RECIPE_FEATURE_DROPPED',
-    severity: 'warning',
-    subject: { src: source, dst: edge.dst, kind: edge.kind },
-    message: `${source} depends on ${name} as both ${kept} and ${edge.dst}; a yarn-berry `
-      + `dependency block holds one entry per name, so the edge to ${edge.dst} is dropped`,
-    data: { feature: 'dependency-name-collision', name, kept, dropped: edge.dst },
   }
 }
 

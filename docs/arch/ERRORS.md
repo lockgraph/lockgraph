@@ -173,7 +173,7 @@ so runtime output remains directly searchable.
 |---|---:|---|---|
 | `RECIPE_INTEGRITY_INCOMPLETE` | warning | Source integrity exists, but none of its origin classes fit the target. | Provide target-native artifact bytes or let the target recompute outside frozen mode. |
 | `RECIPE_PEER_META_INCOMPLETE` | warning | Requested evidence could not reconstruct `peerDependenciesMeta.optional`. | Supply package manifests/cache/registry metadata. |
-| `RECIPE_FEATURE_DROPPED` | warning | The target cannot represent a patch, git, directory, workspace, or unknown resolution feature. | Choose a capable target, use project conversion, or explicitly accept loss. |
+| `RECIPE_FEATURE_DROPPED` | warning | The target cannot represent a patch, git, directory, workspace, or unknown resolution feature, or (`data.feature: 'dependency-name-collision'`, edge subject) a second package under a dependency name its blocks already hold; see [`_common.md` §6](../spec/formats/_common.md#6-one-dependency-per-name-name-keyed-targets). | Choose a capable target, use project conversion, or explicitly accept loss. |
 | `RECIPE_RESOLUTION_UNKNOWN` | warning | A resolution shape cannot be canonicalised. | Add adapter support or replace it with a supported locator. |
 | `RECIPE_WORKSPACE_RESOLVED` | info | A workspace protocol was replaced by its resolved version for the target. | No action if the version substitution is acceptable. |
 | `RECIPE_WORKSPACE_COLLAPSED` | info | A rich workspace range was collapsed to `workspace:*`. | Preserve the original manifest if range intent matters. |

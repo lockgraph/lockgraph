@@ -38,6 +38,7 @@
 // YAML in/out is delegated to `_pnpm-yaml.ts`; this module owns only
 // the higher-level pnpm family semantics.
 
+import { oneEdgePerName } from './_one-edge-per-name.ts'
 import { createHash } from 'node:crypto'
 import semver from 'semver'
 import {
@@ -2415,7 +2416,7 @@ function assertConsumerResolveValid(context: ResolveValidationContext, consumer:
   const blockNames = importer
     ? ['dependencies', 'devDependencies', 'optionalDependencies'] as const
     : ['dependencies', 'optionalDependencies'] as const
-  for (const edge of context.graph.out(consumer.id)) {
+  for (const edge of oneEdgePerName(context.graph, context.graph.out(consumer.id))) {
     assertEmittedEdgeResolveValid(context, { consumer, importer, block, blockNames }, edge)
   }
 }
@@ -2646,7 +2647,7 @@ function buildImporterEntry(
     bundled: {},
   }
 
-  for (const edge of graph.out(node.id)) {
+  for (const edge of oneEdgePerName(graph, graph.out(node.id))) {
     if (edge.kind === 'peer' || edge.kind === 'bundled') continue
     const dst = graph.getNode(edge.dst)
     if (dst === undefined) continue
@@ -2876,7 +2877,7 @@ function collectDeclaredOptionalPeers(
 function writePackageInlineDependencies(context: PackageEntryContext): void {
   if (!context.shape.inlineTransitives) return
   const blocks: Record<'dep' | 'optional', Record<string, string>> = { dep: {}, optional: {} }
-  for (const edge of context.graph.out(context.representative.id)) {
+  for (const edge of oneEdgePerName(context.graph, context.graph.out(context.representative.id))) {
     addPackageInlineDependency(context, blocks, edge)
   }
   blocks.dep = mergeUnresolvedDependencyDeclarations(
@@ -2961,7 +2962,7 @@ function buildSnapshotEntry(
     optional: {},
   }
 
-  for (const edge of graph.out(node.id)) {
+  for (const edge of oneEdgePerName(graph, graph.out(node.id))) {
     if (edge.kind !== 'dep' && edge.kind !== 'optional') continue
     const dst = graph.getNode(edge.dst)
     if (dst === undefined) continue

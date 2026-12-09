@@ -120,24 +120,9 @@ bin, checksum, conditions, languageName, linkType
 Fields not present on the graph are absent. Sub-blocks (`dependencies`
 etc.) sort their entries alphabetically by name.
 
-A sub-block holds **one entry per dependency name**. Valid canonical graphs can
-bind one name to two packages:
-
-- npm installs two copies of `mkdirp@0.5.1` that resolve `minimist` to `0.0.8`
-  and `1.2.0`, and lockgraph keeps them as one node with two `minimist` edges;
-- a deno root imports `npm:@types/node@18` and `npm:@types/node@22`.
-
-Yarn resolves a descriptor once, so a Berry lock cannot say this. The emitter keeps
-the first edge for the name in `graph.out` order (edge kind `dep`, `dev`, `optional`,
-then destination node id; for example `minimist@0.0.8` before `minimist@1.2.0`). It
-reports each other edge as `RECIPE_FEATURE_DROPPED`, with the edge as subject and
-`data.feature: 'dependency-name-collision'`.
-
-That loss is inherent: strict output refuses with `IRREDUCIBLE_LOSS`, and
-`strict: false` writes the lock and reports the dropped edge. lockgraph
-0.9.3 threw `INVARIANT_VIOLATION` in both modes instead. That affected about a third
-of the npm corpus: 643 of 1,797 locks could not be converted to any Berry version
-(measured 2026-12-08).
+A sub-block holds **one entry per dependency name**; see
+[§6](#6-one-dependency-per-name-name-keyed-targets) for the case where the graph
+binds one name to two packages.
 
 *Authority.* This schedule is yarn's `Manifest.exportTo` field-write order
 (`yarnpkg-core/sources/Manifest.ts` — `version` → `bin` → `dependencies` →
@@ -1680,3 +1665,57 @@ exception does not apply there.
 > 1.15.0 → 1.16.0, which still declares `send "0.18.0"`: the output carries one
 > `send@0.18.0` entry at 0.19.0 for both consumers, and `--frozen-lockfile` accepts it
 > unchanged.
+
+## §6 One dependency per name (name-keyed targets)
+
+A consumer installs `node_modules/<name>` once. yarn-classic, every yarn-berry
+version, every pnpm version, bun-text and bun-text-v2 write a consumer's
+dependencies as maps keyed by that name. npm nests by install path, and Deno keys
+by specifier, so neither is affected.
+
+A valid canonical graph can still bind one name to two packages:
+
+- npm installs two copies of `mkdirp@0.5.1` that resolve `minimist` to `0.0.8` and
+  `1.2.0`, and lockgraph keeps them as one node with two `minimist` edges;
+- a deno root imports `npm:@types/node@18` and `npm:@types/node@22`.
+
+**The rule** (`formats/_one-edge-per-name.ts`, shared by every name-keyed emitter):
+
+- Among a consumer's `dep`, `dev` and `optional` edges that share a name (the alias
+  when the edge has one, else the package name), keep the edge that sorts first by
+  kind (`dep` < `dev` < `optional`), then by destination node id.
+- Also keep any other edge to that same destination (a dependency listed as both
+  `dep` and `optional`).
+- Drop every other edge under the name.
+- `peer` and `bundled` edges never take part, and neither does an edge to a
+  workspace member. Emitters key a workspace link by the slot its source format
+  recorded, not by the member node's name; pnpm names a member node by its
+  directory, so a member in `lodash/` is no collision with a registry `lodash`.
+
+For both examples above, every target writes the same package into the
+consumer's block: `minimist@0.0.8` and `@types/node@18.16.19`.
+
+The rule governs the consumer's block, and Berry's `dependenciesMeta`. It does not
+govern the target-side projections that read the graph from the dependency's end:
+- an entry's descriptor keys (yarn-classic, yarn-berry);
+- Bun's hoisting keys.
+
+These still see both packages, so in `strict: false` output the target may resolve
+the name to the other package. For example, two `minimist` nodes declared by the
+same range `^1.2.0` share one Berry entry key, and one entry overwrites the other.
+Strict output refuses in every case. yarn-berry also reports a second package under
+one name in a `peerDependencies` block the same way, though peers are outside the
+rule.
+
+Each dropped edge is reported once as `RECIPE_FEATURE_DROPPED`, with the edge as
+subject and `data: { feature: 'dependency-name-collision', name, kept, dropped }`.
+The loss is inherent: strict output refuses with `IRREDUCIBLE_LOSS`, and
+`strict: false` writes the lock and names every dropped edge.
+
+> **Measured** · lockgraph 0.9.3 · 2026-12-08 · the npm corpus (1,797 locks) and
+> deno sample (581). Before this rule, every emitter handled the case differently:
+> - yarn-berry threw `INVARIANT_VIOLATION` in both modes. 643 npm locks could not
+>   be converted to any Berry version.
+> - pnpm and Bun kept the last edge, and reported only the generic graph mismatch.
+> - yarn-classic wrote both lines, a duplicate key in one block. For a deno root it
+>   reported nothing at all.

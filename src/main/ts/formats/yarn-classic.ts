@@ -1,4 +1,5 @@
 import semver from 'semver'
+import { oneEdgePerName } from './_one-edge-per-name.ts'
 import {
   accessGraphGoverningOverride,
   accessGraphOverrides,
@@ -2030,7 +2031,7 @@ function collectBlockEntries(
   edges: readonly Edge[],
   emitDiagnostic: (d: Diagnostic) => void,
 ): Array<[string, string]> {
-  return edges
+  return oneEdgePerName(graph, edges)
     .map(edge => {
       const dst = graph.getNode(edge.dst)
       if (dst === undefined || edge.attrs?.range === undefined) return undefined
