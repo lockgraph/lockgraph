@@ -158,10 +158,13 @@ describe('nodeNameVersion', () => {
 })
 
 describe('linkTypeOfResolution', () => {
-  it('reports soft for link:/portal: and a file: DIRECTORY, hard for a file: ARCHIVE and everything else', () => {
+  // yarn 4.13.0 and 3.8.7 write `linkType: hard` for a `file:` directory too: the
+  // FileFetcher packs it into the cache, and only link:/portal: stay in place.
+  it('reports soft for link:/portal:, hard for any file: and everything else', () => {
     expect(linkTypeOfResolution('pkg@link:../x')).toBe('soft')
     expect(linkTypeOfResolution('pkg@portal:packages/y')).toBe('soft')
-    expect(linkTypeOfResolution('pkg@file:../dir')).toBe('soft')
+    expect(linkTypeOfResolution('pkg@file:../dir')).toBe('hard')
+    expect(linkTypeOfResolution('pkg@file:./vendor/dir#./vendor/dir::hash=f46d5b&locator=lt%40workspace%3A.')).toBe('hard')
     expect(linkTypeOfResolution('pkg@file:./vendor/x.tgz')).toBe('hard')
     expect(linkTypeOfResolution('pkg@file:./vendor/x.tgz::locator=root%40workspace%3A.')).toBe('hard')
     expect(linkTypeOfResolution('pkg@npm:4.17.21')).toBe('hard')

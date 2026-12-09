@@ -96,8 +96,9 @@ const EMPTY_SIDECAR: YarnBerryFamilySidecar = {}
 // resolution locator. Mirrors yarn's fetcher dispatch (`yarnpkg-core`): the
 // `LinkFetcher`/`PortalFetcher`/`WorkspaceFetcher` report `LinkType.SOFT` (the
 // package is symlinked IN PLACE — its bytes are never copied), and the
-// `FileFetcher` reports `SOFT` for a `file:` DIRECTORY link but `HARD` for a
-// `file:` archive (a `.tgz`/`.tar.gz` it extracts into the cache). Every other
+// `FileFetcher` reports `HARD` for a `file:` archive and a `file:` directory alike
+// (it packs the directory into the cache; yarn 4.13.0 and 3.8.7 both write
+// `linkType: hard` for `file:./vendor/dir`). Every other
 // source — registry `npm:`, `git`/`https`, and a `patch:` of ANY base (a
 // patched copy is materialised into the cache, so `patch:` is `hard` even when
 // its `::locator=` names a workspace — verified on backstage/yarnpkg-berry) —
@@ -109,10 +110,6 @@ const EMPTY_SIDECAR: YarnBerryFamilySidecar = {}
 // link emits as `<name>@portal:<path>`). A locator we cannot peel (a bare URL
 // from a leaked cross-format sidecar) falls through to `hard`, the safe default
 // for a copied/extracted artefact.
-// Terminator includes `:` so a `.tgz` archive followed by a `::<params>` bind
-// (e.g. `file:./vendor/x.tgz::locator=…`) is still recognised as an archive
-// (→ `hard`); without it the `::` tail fell through to the `soft` default.
-const ARCHIVE_PATH_RE = /\.(?:tgz|tar\.gz|tar)(?:$|[#?:])/i
 
 // Yarn-berry v8/v9 era default cacheKey. Used only when neither
 // `options.cacheKey` nor a sidecar-derived value is available — typically
@@ -950,10 +947,10 @@ export function linkTypeOfResolution(resolution: string | undefined): 'soft' | '
       // Always an in-place directory symlink → soft.
       return 'soft'
     case 'file':
-      // `file:` is soft for a directory link, hard for an extracted archive.
-      // The spec body may carry a `#<hash>`/`::<params>` tail — the archive
-      // test anchors on the path segment's extension before any such tail.
-      return ARCHIVE_PATH_RE.test(part.spec) ? 'hard' : 'soft'
+      // `file:` is copied into the cache whether it names an archive or a
+      // directory: yarn 4.13.0 and 3.8.7 write `linkType: hard` for
+      // `file:./vendor/dir`, and only `link:`/`portal:` stay in place.
+      return 'hard'
     default:
       return 'hard'
   }

@@ -179,11 +179,16 @@ storybook, yarnpkg-berry).
   | `workspace:` (a `Node.workspacePath` member) | `soft` | symlinked in place |
   | `link:` | `soft` | directory symlink, in place |
   | `portal:` | `soft` | directory portal, in place |
-  | `file:` → a **directory** (`file:../pkg`) | `soft` | directory link, in place |
+  | `file:` → a **directory** (`file:../pkg`) | `hard` | directory **packed** into the cache |
   | `file:` → an **archive** (`file:./x.tgz`, `.tar.gz`, `.tar`) | `hard` | tarball **extracted** into the cache |
   | `npm:` (registry tarball) | `hard` | downloaded + extracted |
   | `git` / `https:` / codeload | `hard` | cloned/downloaded + extracted |
   | `patch:` of **any** base — incl. a `patch:` whose `::locator=` names a workspace | `hard` | the patched copy is **materialised** into the cache; `patch:` is never `soft` |
+
+  > **Measured** · yarn 4.13.0 and 3.8.7 · 2026-12-07 · `file:./vendor/dir-dep`
+  > writes `linkType: hard` and `link:./vendor/linked` writes `linkType: soft`;
+  > the two real-corpus `file:` directory entries are `hard` too. lockgraph ≤ 0.9.3
+  > wrote `soft` for a `file:` directory.
 
   The protocol is read from the **emitted** locator, so the rule is correct
   both for same-format `link:`/`portal:` `::locator=` sentinels (whose verbatim

@@ -94,4 +94,14 @@ describe('infra: native parser round trip — pinned shapes', () => {
       'utf-8-validate@npm:^5.0.2': { conditions: '!os=win32' },
     })
   })
+
+  // Written by yarn 4.13.0 for `file:./vendor/dir-dep` and `link:./vendor/linked`:
+  // a `file:` directory is copied into the cache (`hard`), a `link:` stays in place.
+  it('replays a file: directory as linkType hard, as yarn writes it', () => {
+    const lock = readFileSync(resolve(fixturesRoot, 'native-parsers/yarn-berry-v8-file-and-link.lock'), 'utf8')
+
+    const output = stringify(parse(lock, 'yarn-berry-v8'), 'yarn-berry-v8', { strict: false })
+
+    expect(output).toBe(lock)
+  })
 })
