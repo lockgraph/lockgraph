@@ -685,6 +685,78 @@ function yarnLocalReason(key: string): SourceLocalReason | undefined {
   return reasons.length > 0 && reasons.every(reason => reason !== undefined) ? reasons[0] : undefined
 }
 
+type ScannedSpan = Readonly<{ value: string; span: SourceSpan }>
+
+// One yarn 1 entry runs until the next unindented `key:` header line.
+function yarnEntryEnd(lines: readonly Line[], header: number): number {
+  let cursor = header + 1
+  while (cursor < lines.length) {
+    const line = lines[cursor]
+    if (line !== undefined && line.text !== '' && !/^\s/u.test(line.text) && line.text.endsWith(':')) break
+    cursor += 1
+  }
+  return cursor
+}
+
+interface YarnEntryFields {
+  readonly resolved: readonly ScannedSpan[]
+  readonly integrity: boolean
+}
+
+// Every `resolved` line of the entry (a hand-merged entry may carry more than one)
+// and whether it records an `integrity`.
+function yarnEntryFields(lines: readonly Line[], header: number, end: number): YarnEntryFields {
+  const resolved: ScannedSpan[] = []
+  let integrity = false
+  for (let cursor = header + 1; cursor < end; cursor += 1) {
+    const line = lines[cursor]
+    if (line === undefined) continue
+    const resolvedMatch = /^\s+resolved\s+(.+)$/u.exec(line.text)
+    if (resolvedMatch?.[1] !== undefined) {
+      const valueStart = line.text.indexOf(resolvedMatch[1])
+      const resolution = scalarSpan(resolvedMatch[1], line.start + valueStart)
+      if (resolution !== undefined) resolved.push(resolution)
+    }
+    if (/^\s+integrity\s+\S+/u.test(line.text)) integrity = true
+  }
+  return { resolved, integrity }
+}
+
+function yarnSourceEntry(
+  format: FormatId,
+  key: string,
+  keyRaw: string,
+  resolution: ScannedSpan,
+  integrity: boolean,
+): SourceEntry {
+  const name = inferNpmName(resolution.value) ?? yarnDescriptorName(keyRaw)
+  const packageName = name === undefined ? {} : { packageName: name }
+  const localReason = yarnLocalReason(keyRaw) ?? localSpecifierReason(resolution.value)
+  const located = { format, key, ...packageName, locator: resolution.value, span: resolution.span }
+  if (localReason !== undefined) return Object.freeze({ ...located, guarded: false, localReason })
+  const classified = classifiedLocator(resolution.value)
+  if (classified === undefined) return Object.freeze({ ...located, guarded: false })
+  // A `resolved` URL ending in `#<sha1>` is yarn 1's own digest of the tarball bytes.
+  const inlineSha1 = /#[\da-f]{40}$/iu.test(classified.locatorTail)
+  const commit = classified.locatorKind === 'git' && classified.commitGuarded
+  return Object.freeze({
+    format,
+    key,
+    ...packageName,
+    locator: resolution.value,
+    locatorBase: classified.locatorBase,
+    locatorTail: classified.locatorTail,
+    locatorKind: classified.locatorKind,
+    locatorMatch: classified.locatorMatch,
+    locatorRemainder: classified.locatorRemainder,
+    span: resolution.span,
+    guarded: integrity || inlineSha1 || commit,
+    ...(integrity || inlineSha1
+      ? { guarantee: 'bytes' as const }
+      : commit ? { guarantee: 'commit' as const } : {}),
+  })
+}
+
 function scanYarnClassic(input: string, format: FormatId): readonly SourceEntry[] {
   const lines = linesOf(input)
   const entries: SourceEntry[] = []
@@ -697,28 +769,8 @@ function scanYarnClassic(input: string, format: FormatId): readonly SourceEntry[
     if (keyRaw.startsWith('"')) {
       try { key = JSON.parse(keyRaw) as string } catch { /* multi-descriptor key */ }
     }
-    const end = (() => {
-      let cursor = index + 1
-      while (cursor < lines.length) {
-        const line = lines[cursor]
-        if (line !== undefined && line.text !== '' && !/^\s/u.test(line.text) && line.text.endsWith(':')) break
-        cursor += 1
-      }
-      return cursor
-    })()
-    const resolved: Array<Readonly<{ value: string; span: SourceSpan }>> = []
-    let integrity = false
-    for (let cursor = index + 1; cursor < end; cursor += 1) {
-      const line = lines[cursor]
-      if (line === undefined) continue
-      const resolvedMatch = /^\s+resolved\s+(.+)$/u.exec(line.text)
-      if (resolvedMatch?.[1] !== undefined) {
-        const valueStart = line.text.indexOf(resolvedMatch[1])
-        const resolution = scalarSpan(resolvedMatch[1], line.start + valueStart)
-        if (resolution !== undefined) resolved.push(resolution)
-      }
-      if (/^\s+integrity\s+\S+/u.test(line.text)) integrity = true
-    }
+    const end = yarnEntryEnd(lines, index)
+    const { resolved, integrity } = yarnEntryFields(lines, index, end)
     if (resolved.length === 0) {
       const name = yarnDescriptorName(keyRaw)
       const localReason = yarnLocalReason(keyRaw)
@@ -729,58 +781,11 @@ function scanYarnClassic(input: string, format: FormatId): readonly SourceEntry[
         guarded: false,
         ...(localReason === undefined ? {} : { localReason }),
       }))
-      index = end - 1
-      continue
     }
-    for (let resolvedIndex = 0; resolvedIndex < resolved.length; resolvedIndex += 1) {
-      const resolution = resolved[resolvedIndex]
-      if (resolution === undefined) continue
+    resolved.forEach((resolution, resolvedIndex) => {
       const entryKey = resolvedIndex === 0 ? key : `${key}#resolved:${resolvedIndex + 1}`
-      const classified = classifiedLocator(resolution.value)
-      const name = inferNpmName(resolution.value) ?? yarnDescriptorName(keyRaw)
-      const localReason = yarnLocalReason(keyRaw) ?? localSpecifierReason(resolution.value)
-      if (localReason !== undefined) {
-        entries.push(Object.freeze({
-          format,
-          key: entryKey,
-          ...(name === undefined ? {} : { packageName: name }),
-          locator: resolution.value,
-          span: resolution.span,
-          guarded: false,
-          localReason,
-        }))
-        continue
-      }
-      if (classified === undefined) {
-        entries.push(Object.freeze({
-          format,
-          key: entryKey,
-          ...(name === undefined ? {} : { packageName: name }),
-          locator: resolution.value,
-          span: resolution.span,
-          guarded: false,
-        }))
-        continue
-      }
-      const inlineSha1 = /#[\da-f]{40}$/iu.test(classified.locatorTail)
-      const commit = classified.locatorKind === 'git' && classified.commitGuarded
-      entries.push(Object.freeze({
-        format,
-        key: entryKey,
-        ...(name === undefined ? {} : { packageName: name }),
-        locator: resolution.value,
-        locatorBase: classified.locatorBase,
-        locatorTail: classified.locatorTail,
-        locatorKind: classified.locatorKind,
-        locatorMatch: classified.locatorMatch,
-        locatorRemainder: classified.locatorRemainder,
-        span: resolution.span,
-        guarded: integrity || inlineSha1 || commit,
-        ...(integrity || inlineSha1
-          ? { guarantee: 'bytes' as const }
-          : commit ? { guarantee: 'commit' as const } : {}),
-      }))
-    }
+      entries.push(yarnSourceEntry(format, entryKey, keyRaw, resolution, integrity))
+    })
     index = end - 1
   }
   return Object.freeze(entries)
@@ -830,6 +835,107 @@ function pnpmLocalReason(key: string): SourceLocalReason | undefined {
   return separator === undefined ? undefined : localSpecifierReason(clean.slice(separator + 1))
 }
 
+// One `packages:` entry runs until the next line at its own (2) or a lower indent.
+function pnpmEntryEnd(lines: readonly Line[], header: number): number {
+  let end = header + 1
+  while (end < lines.length) {
+    const line = lines[end]
+    if (line === undefined || /^\S/u.test(line.text) || /^ {2}\S/u.test(line.text)) break
+    end += 1
+  }
+  return end
+}
+
+interface PnpmResolution {
+  readonly tarball?: ScannedSpan
+  readonly integrity: boolean
+  readonly directory: boolean
+}
+
+// The entry's `resolution:` field, written inline (`{integrity: …, tarball: …}`) or
+// as a nested block. Only the first `resolution:` line of the entry is read.
+function pnpmResolution(lines: readonly Line[], header: number, end: number): PnpmResolution {
+  for (let cursor = header + 1; cursor < end; cursor += 1) {
+    const line = lines[cursor]
+    if (line === undefined) continue
+    const resolution = /^ {4}resolution:\s*(.*)$/u.exec(line.text)
+    if (resolution === null) continue
+    const inline = resolution[1] ?? ''
+    if (inline.startsWith('{')) {
+      const bodyStart = line.start + line.text.indexOf(inline)
+      const tarball = flowField(inline, 'tarball', bodyStart)
+      return {
+        ...(tarball === undefined ? {} : { tarball }),
+        integrity: flowField(inline, 'integrity', bodyStart) !== undefined,
+        directory: flowField(inline, 'directory', bodyStart) !== undefined,
+      }
+    }
+    return pnpmResolutionBlock(lines, cursor, end)
+  }
+  return { integrity: false, directory: false }
+}
+
+function pnpmResolutionBlock(lines: readonly Line[], resolutionLine: number, end: number): PnpmResolution {
+  const resolutionIndent = 4
+  let tarball: ScannedSpan | undefined
+  let integrity = false
+  let directory = false
+  for (let child = resolutionLine + 1; child < end; child += 1) {
+    const childLine = lines[child]
+    if (childLine === undefined) continue
+    const indent = /^\s*/u.exec(childLine.text)?.[0].length ?? 0
+    if (childLine.text.trim() !== '' && indent <= resolutionIndent) break
+    const tarballMatch = /^\s+tarball:\s*(.+)$/u.exec(childLine.text)
+    if (tarballMatch?.[1] !== undefined) {
+      const valueStart = childLine.text.indexOf(tarballMatch[1])
+      tarball = scalarSpan(tarballMatch[1], childLine.start + valueStart)
+    }
+    if (/^\s+integrity:\s*\S+/u.test(childLine.text)) integrity = true
+    if (/^\s+(?:directory:\s*\S+|type:\s*directory)\s*$/u.test(childLine.text)) directory = true
+  }
+  return { ...(tarball === undefined ? {} : { tarball }), integrity, directory }
+}
+
+function pnpmSourceEntry(
+  format: FormatId,
+  key: string,
+  name: string | undefined,
+  resolution: PnpmResolution,
+  localReason: SourceLocalReason | undefined,
+): SourceEntry {
+  const packageName = name === undefined ? {} : { packageName: name }
+  const { tarball, integrity } = resolution
+  if (localReason !== undefined) {
+    return Object.freeze({
+      format,
+      key,
+      ...packageName,
+      ...(tarball === undefined ? {} : { locator: tarball.value, span: tarball.span }),
+      guarded: false,
+      localReason,
+    })
+  }
+  const classified = tarball === undefined ? undefined : classifiedLocator(tarball.value)
+  if (tarball === undefined || classified === undefined) {
+    return Object.freeze({ format, key, ...packageName, guarded: false })
+  }
+  const commit = classified.locatorKind === 'git' && classified.commitGuarded
+  return Object.freeze({
+    format,
+    key,
+    ...packageName,
+    locator: tarball.value,
+    locatorBase: classified.locatorBase,
+    locatorTail: classified.locatorTail,
+    locatorKind: classified.locatorKind,
+    locatorMatch: classified.locatorMatch,
+    locatorRemainder: classified.locatorRemainder,
+    span: tarball.span,
+    guarded: integrity || commit,
+    ...(integrity ? { guarantee: 'bytes' as const } : commit ? { guarantee: 'commit' as const } : {}),
+  })
+}
+
 function scanPnpm(input: string, format: FormatId): readonly SourceEntry[] {
   const lines = linesOf(input)
   const entries: SourceEntry[] = []
@@ -842,85 +948,10 @@ function scanPnpm(input: string, format: FormatId): readonly SourceEntry[] {
     const match = /^ {2}(\S.*):\s*$/u.exec(header.text)
     if (match?.[1] === undefined) continue
     const key = unquoteYamlKey(match[1])
-    const name = packageNameFromNpmKey(key)
-    let localReason = pnpmLocalReason(key)
-    let end = index + 1
-    while (end < lines.length) {
-      const line = lines[end]
-      if (line === undefined || /^\S/u.test(line.text) || /^ {2}\S/u.test(line.text)) break
-      end += 1
-    }
-    let tarball: Readonly<{ value: string; span: SourceSpan }> | undefined
-    let integrity = false
-    for (let cursor = index + 1; cursor < end; cursor += 1) {
-      const line = lines[cursor]
-      if (line === undefined) continue
-      const resolution = /^ {4}resolution:\s*(.*)$/u.exec(line.text)
-      if (resolution === null) continue
-      const inline = resolution[1] ?? ''
-      if (inline.startsWith('{')) {
-        const bodyStart = line.text.indexOf(inline)
-        tarball = flowField(inline, 'tarball', line.start + bodyStart)
-        integrity = flowField(inline, 'integrity', line.start + bodyStart) !== undefined
-        if (flowField(inline, 'directory', line.start + bodyStart) !== undefined) localReason = 'directory'
-        break
-      }
-      const resolutionIndent = 4
-      for (let child = cursor + 1; child < end; child += 1) {
-        const childLine = lines[child]
-        if (childLine === undefined) continue
-        const indent = /^\s*/u.exec(childLine.text)?.[0].length ?? 0
-        if (childLine.text.trim() !== '' && indent <= resolutionIndent) break
-        const tarballMatch = /^\s+tarball:\s*(.+)$/u.exec(childLine.text)
-        if (tarballMatch?.[1] !== undefined) {
-          const valueStart = childLine.text.indexOf(tarballMatch[1])
-          tarball = scalarSpan(tarballMatch[1], childLine.start + valueStart)
-        }
-        if (/^\s+integrity:\s*\S+/u.test(childLine.text)) integrity = true
-        if (/^\s+(?:directory:\s*\S+|type:\s*directory)\s*$/u.test(childLine.text)) {
-          localReason = 'directory'
-        }
-      }
-      break
-    }
-    if (localReason !== undefined) {
-      entries.push(Object.freeze({
-        format,
-        key,
-        ...(name === undefined ? {} : { packageName: name }),
-        ...(tarball === undefined ? {} : { locator: tarball.value, span: tarball.span }),
-        guarded: false,
-        localReason,
-      }))
-    } else if (tarball === undefined) {
-      entries.push(Object.freeze({
-        format,
-        key,
-        ...(name === undefined ? {} : { packageName: name }),
-        guarded: false,
-      }))
-    } else {
-      const classified = classifiedLocator(tarball.value)
-      if (classified === undefined) {
-        entries.push(Object.freeze({ format, key, ...(name === undefined ? {} : { packageName: name }), guarded: false }))
-      } else {
-        const commit = classified.locatorKind === 'git' && classified.commitGuarded
-        entries.push(Object.freeze({
-          format,
-          key,
-          ...(name === undefined ? {} : { packageName: name }),
-          locator: tarball.value,
-          locatorBase: classified.locatorBase,
-          locatorTail: classified.locatorTail,
-          locatorKind: classified.locatorKind,
-          locatorMatch: classified.locatorMatch,
-          locatorRemainder: classified.locatorRemainder,
-          span: tarball.span,
-          guarded: integrity || commit,
-          ...(integrity ? { guarantee: 'bytes' as const } : commit ? { guarantee: 'commit' as const } : {}),
-        }))
-      }
-    }
+    const end = pnpmEntryEnd(lines, index)
+    const resolution = pnpmResolution(lines, index, end)
+    const localReason = resolution.directory ? 'directory' : pnpmLocalReason(key)
+    entries.push(pnpmSourceEntry(format, key, packageNameFromNpmKey(key), resolution, localReason))
     index = end - 1
   }
   return Object.freeze(entries)
