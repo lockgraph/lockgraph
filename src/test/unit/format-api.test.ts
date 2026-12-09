@@ -13,6 +13,7 @@ import {
 
 import {
   complete as publicComplete,
+  convert as publicConvert,
   LockfileError as PublicLockfileError,
   modify as publicModify,
   parse as publicParse,
@@ -222,6 +223,69 @@ describe('stringify', () => {
     expect(error).toBeInstanceOf(LockfileError)
     expect((error as LockfileError).code).toBe('INVALID_INPUT')
     expect((error as Error).message).toContain('target format is required')
+  })
+})
+
+describe('settleDiagnostics', () => {
+  // ERRORS/API contract: a refusal carries everything the operation emitted, and the
+  // observer receives non-fatal findings only — fatal ones ride the throw.
+  const refusing = () => publicParse(pnpmLock, 'pnpm-v9', { manifests: { '': { name: 'format-api-case' } } })
+
+  it('puts the projection diagnostics of a strict stringify refusal on the error', () => {
+    const observed: Array<{ severity: string, message: string }> = []
+    let error: unknown
+    try {
+      publicStringify(refusing(), 'yarn-berry-v10', { onDiagnostic: diagnostic => observed.push(diagnostic) })
+    } catch (caught) { error = caught }
+
+    expect(error).toBeInstanceOf(PublicLockfileError)
+    const refusal = error as PublicLockfileError
+    expect(refusal.losses?.length).toBeGreaterThan(0)
+    expect(refusal.diagnostics.some(diagnostic => diagnostic.severity === 'error')).toBe(true)
+    expect(observed.map(diagnostic => diagnostic.severity)).not.toContain('error')
+    // A loss that blocks the call was not accepted, so neither channel says it was.
+    const accepted = (message: string) => message.startsWith('accepted berry-checksum projection loss')
+    expect(observed.some(diagnostic => accepted(diagnostic.message))).toBe(false)
+    expect(refusal.diagnostics.some(diagnostic => accepted(diagnostic.message))).toBe(false)
+  })
+
+  it('puts the projection diagnostics of a strict convert refusal on the error', async () => {
+    const observed: string[] = []
+    let error: unknown
+    try {
+      await publicConvert(npmLock, { target: 'yarn-berry-v10', onDiagnostic: diagnostic => observed.push(diagnostic.severity) })
+    } catch (caught) { error = caught }
+
+    expect(error).toBeInstanceOf(PublicLockfileError)
+    expect((error as PublicLockfileError).diagnostics.some(diagnostic => diagnostic.severity === 'error')).toBe(true)
+    expect(observed).not.toContain('error')
+  })
+
+  it('puts a convert refusal raised before projection on the error, not the observer', async () => {
+    // deno.lock does not encode dev/production scope, so a cross-family convert
+    // without the sibling manifest refuses before anything is emitted.
+    const lock = `${JSON.stringify({
+      version: '5',
+      specifiers: { 'npm:left-pad@1': '1.3.0' },
+      npm: { 'left-pad@1.3.0': { integrity: `sha512-${Buffer.alloc(64, 'a').toString('base64')}` } },
+      workspace: { dependencies: ['npm:left-pad@1'] },
+    }, null, 2)}\n`
+    const observed: string[] = []
+    let error: unknown
+    try {
+      await publicConvert(lock, { target: 'npm-3', onDiagnostic: diagnostic => observed.push(diagnostic.code) })
+    } catch (caught) { error = caught }
+
+    expect(error).toMatchObject({ code: 'INVALID_INPUT' })
+    expect((error as PublicLockfileError).diagnostics.map(diagnostic => diagnostic.code)).toContain('DENO_MANIFEST_REQUIRED')
+    expect(observed).not.toContain('DENO_MANIFEST_REQUIRED')
+  })
+
+  it('still delivers every diagnostic to the observer when strict is off', () => {
+    const observed: string[] = []
+    publicStringify(refusing(), 'yarn-berry-v10', { strict: false, onDiagnostic: diagnostic => observed.push(diagnostic.code) })
+
+    expect(observed).toContain('PROJECTION_LOSS')
   })
 })
 

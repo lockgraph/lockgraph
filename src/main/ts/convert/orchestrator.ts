@@ -19,7 +19,9 @@ import {
   diagnosticKey,
   packageManagerFamilyOf,
   parse,
+  refusalWithDiagnostics,
   reparseOverrideContext,
+  settleDiagnostics,
   stableValue,
   stringifyProjected,
 } from '../api/format-api.ts'
@@ -424,20 +426,20 @@ async function prepareConversionRuntime(
     !isDenoFormat(prepared.source)
     && isDenoFormat(options.target.format)
   ) {
-    throw new LockfileError({
+    throw refusalWithDiagnostics(new LockfileError({
       code: 'CAPABILITY_LACK',
       message: `convert: ${prepared.source} -> ${options.target.format} is unsupported; lockgraph has no target-specific producer-certified synthesis of Deno native npm ids, peer suffixes, integrity, and root specifier bindings. Source-level package transformation may use Deno's https://github.com/denoland/dnt, but lockgraph does not invoke or certify dnt`,
-    })
+    }), diagnostics)
   }
   if (
     isDenoFormat(prepared.source)
     && prepared.source !== 'deno-v5'
     && options.target.format === 'deno-v5'
   ) {
-    throw new LockfileError({
+    throw refusalWithDiagnostics(new LockfileError({
       code: 'CAPABILITY_LACK',
       message: `convert: ${prepared.source} -> deno-v5 is unsupported; the source lacks complete v5 package metadata and proof that existing dependency, optional-dependency, and peer edges were correctly reclassified. A registry fetch alone is insufficient`,
-    })
+    }), diagnostics)
   }
   if (
     isDenoFormat(prepared.source)
@@ -449,11 +451,11 @@ async function prepareConversionRuntime(
       severity: 'error',
       message: `convert: ${prepared.source} -> ${options.target.format} requires sibling deno.json/package.json manifest evidence because deno.lock does not encode root dev/production scope`,
     }
-    report(diagnostic)
-    throw new LockfileError({
+    // Fatal: it rides the throw, not the observer.
+    throw refusalWithDiagnostics(new LockfileError({
       code: 'INVALID_INPUT',
       message: diagnostic.message,
-    })
+    }), [...diagnostics, diagnostic])
   }
   let graph = prepared.graph ?? parse(prepared.source, prepared.lockfile, {
     discoverRootManifest: false,
@@ -526,21 +528,36 @@ async function _convert(
     dependencies,
     contract,
   )
-  const projected = stringifyProjected(options.target.format, graph, {
-    lineEnding: options.lineEnding,
-    cacheKey: targetCacheKeyOf(options.target),
-    targetVersion: options.target.managerVersion,
-    onDiagnostic: options.onDiagnostic,
-  })
+  let projected: ProjectionResult
+  try {
+    projected = stringifyProjected(options.target.format, graph, {
+      lineEnding: options.lineEnding,
+      cacheKey: targetCacheKeyOf(options.target),
+      targetVersion: options.target.managerVersion,
+      deferDelivery: true,
+    })
+  } catch (error) {
+    if (!(error instanceof LockfileError)) throw error
+    // The prepare-phase diagnostics already reached the observer; they ride the
+    // refusal too, but only the emitter's are settled here.
+    return settleDiagnostics(error.diagnostics, options.onDiagnostic, refusalWithDiagnostics(error, diagnostics)) as never
+  }
+  let blocking: readonly ProjectionLoss[] = []
   if (options.strict ?? true) {
     const losses = dedupeProjectionLosses([
       ...projectionDiagnosticLosses(diagnostics, options.target.format),
       ...snapshotProjectionLosses(graph, options.target.format, options.target.managerVersion),
       ...projected.losses,
     ])
-    const blocking = blockingProjectionLosses(losses)
-    if (blocking.length > 0) throw new LockfileError(projectionError(blocking))
+    blocking = blockingProjectionLosses(losses)
   }
+  settleDiagnostics(
+    projected.diagnostics,
+    options.onDiagnostic,
+    blocking.length > 0 ? new LockfileError(projectionError(blocking)) : undefined,
+    blocking,
+    diagnostics,
+  )
   return projected.output
 }
 

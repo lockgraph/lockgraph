@@ -116,11 +116,18 @@ describe('explicit project root manifest discovery', () => {
   it('convert never falls back to host manifest reads when its filesystem cannot read the root', async () => {
     const cwd = project({ name: 'host-must-not-leak' })
     const diagnostics: Diagnostic[] = []
-    await expect(convert(pnpm, {
-      target: 'npm-3', cwd,
-      fs: { realpath: async path => path, glob: async () => ['package.json'], readFile: async () => { throw new Error('unreadable') } },
-      onDiagnostic: d => diagnostics.push(d),
-    })).rejects.toMatchObject({ code: 'ENRICH_REQUIRED' })
-    expect(diagnostics).toContainEqual(expect.objectContaining({ code: 'NPM_ROOT_NAME_UNKNOWN' }))
+    let error: unknown
+    try {
+      await convert(pnpm, {
+        target: 'npm-3', cwd,
+        fs: { realpath: async path => path, glob: async () => ['package.json'], readFile: async () => { throw new Error('unreadable') } },
+        onDiagnostic: d => diagnostics.push(d),
+      })
+    } catch (caught) { error = caught }
+    expect(error).toMatchObject({ code: 'ENRICH_REQUIRED' })
+    // The unknown root name is why the call refused, so it rides the throw.
+    expect((error as { diagnostics: Diagnostic[] }).diagnostics)
+      .toContainEqual(expect.objectContaining({ code: 'NPM_ROOT_NAME_UNKNOWN' }))
+    expect(diagnostics).not.toContainEqual(expect.objectContaining({ code: 'NPM_ROOT_NAME_UNKNOWN' }))
   })
 })

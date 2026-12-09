@@ -9,7 +9,7 @@ import type {
 } from '../graph.ts'
 import { toTarballKey } from '../graph.ts'
 import { isBunTextFormat } from './format-contract.ts'
-import { LockfileError } from './errors.ts'
+import { LockfileError, type ProjectionLoss } from './errors.ts'
 import type {
   FormatId,
   ParseOptions,
@@ -98,6 +98,11 @@ import {
 export type StringifyDispatchOptions = StringifyDispatchContext & {
   /** Evidenced producer of the parsed source, not the requested target. */
   readonly sourceVersion?: string
+  /**
+   * Return the diagnostics without calling `onDiagnostic`: the caller decides
+   * the outcome (strict refusal or output) and settles them itself.
+   */
+  readonly deferDelivery?: boolean
 }
 
 function observedPolicyCarrier(
@@ -149,6 +154,74 @@ function uniqueDiagnostics(diagnostics: readonly Diagnostic[]): readonly Diagnos
   return Object.freeze([...output.values()])
 }
 
+/**
+ * The same refusal, carrying `diagnostics` too. `LockfileError.diagnostics` is
+ * documented as everything the operation had emitted when it failed; a refusal
+ * raised deep in an emitter or by the strict gate knows only its own cause.
+ */
+export function refusalWithDiagnostics(
+  error: LockfileError,
+  diagnostics: readonly Diagnostic[],
+): LockfileError {
+  if (diagnostics.length === 0) return error
+  const merged = uniqueDiagnostics([...error.diagnostics, ...diagnostics])
+  const refusal = new LockfileError({
+    code: error.code,
+    message: error.message,
+    ...(error.cause === undefined ? {} : { cause: error.cause }),
+    diagnostics: merged,
+    ...(error.losses === undefined ? {} : { losses: error.losses }),
+  })
+  refusal.stack = error.stack
+  return refusal
+}
+
+/**
+ * Settles an operation's diagnostics once its outcome is known.
+ *
+ * On success every diagnostic reaches the observer. On a refusal, what caused it
+ * rides the throw and nothing else changes: each blocking loss's diagnostic is
+ * carried with severity `error`, the "accepted … projection loss" echo of a
+ * blocking loss is dropped (it was not accepted), any `error` diagnostic stays on
+ * the error, and every other finding reaches the observer and is carried too.
+ * `delivered` names diagnostics the observer already received earlier in the
+ * operation; they are carried but not delivered twice.
+ */
+export function settleDiagnostics(
+  diagnostics: readonly Diagnostic[],
+  onDiagnostic: ((diagnostic: Diagnostic) => void) | undefined,
+  refusal?: LockfileError,
+  blocking: readonly ProjectionLoss[] = [],
+  delivered: readonly Diagnostic[] = [],
+): void {
+  if (refusal === undefined) {
+    for (const diagnostic of diagnostics) onDiagnostic?.(diagnostic)
+    return
+  }
+  const fatal = new Set(blocking.map(loss => diagnosticKey(loss.diagnostic)))
+  const echoes = new Set(blocking.map(loss => diagnosticKey(projectionWarning(loss))))
+  const seen = new Set(delivered.map(diagnosticKey))
+  const carried: Diagnostic[] = []
+  for (const diagnostic of [...delivered, ...diagnostics]) {
+    const key = diagnosticKey(diagnostic)
+    if (echoes.has(key)) continue
+    if (fatal.has(key) || diagnostic.severity === 'error') {
+      carried.push(diagnostic.severity === 'error' ? diagnostic : { ...diagnostic, severity: 'error' })
+      continue
+    }
+    if (!seen.has(key)) {
+      seen.add(key)
+      onDiagnostic?.(diagnostic)
+    }
+    carried.push(diagnostic)
+  }
+  for (const loss of blocking) {
+    if (!fatal.has(diagnosticKey(loss.diagnostic))) continue
+    carried.push({ ...loss.diagnostic, severity: 'error' })
+  }
+  throw refusalWithDiagnostics(refusal, carried)
+}
+
 export function stringifyProjected(
   format: FormatId,
   graph: Graph,
@@ -195,11 +268,18 @@ export function stringifyProjected(
       emittedDiagnostics.push(diagnostic)
     })
   }
-  const output = stringifyFormat(format, graph, {
-    ...options,
-    sourceFormat: lineage?.sourceFormat,
-    onDiagnostic: diagnostic => emittedDiagnostics.push(diagnostic),
-  })
+  let output: string
+  try {
+    output = stringifyFormat(format, graph, {
+      ...options,
+      sourceFormat: lineage?.sourceFormat,
+      onDiagnostic: diagnostic => emittedDiagnostics.push(diagnostic),
+    })
+  } catch (error) {
+    if (!(error instanceof LockfileError)) throw error
+    if (options.deferDelivery === true) throw refusalWithDiagnostics(error, emittedDiagnostics)
+    return settleDiagnostics(uniqueDiagnostics(emittedDiagnostics), options.onDiagnostic, error) as never
+  }
   const preflight = projectionPreflightLosses(graph, {
     format,
     ...(options.targetVersion === undefined ? {} : { managerVersion: options.targetVersion }),
@@ -234,7 +314,7 @@ export function stringifyProjected(
     && diagnostic.code === 'COMPLETENESS_TARGET_COMPATIBILITY_OVERLAY_REQUIRED'
     ? { ...diagnostic, severity: 'warning' as const }
     : diagnostic))
-  for (const diagnostic of diagnostics) options.onDiagnostic?.(diagnostic)
+  if (options.deferDelivery !== true) settleDiagnostics(diagnostics, options.onDiagnostic)
   return Object.freeze({ output, diagnostics, losses })
 }
 
@@ -617,16 +697,27 @@ function stringifyResolved(
       message: 'stringify: sources.policy cannot be combined with legacy overrides',
     })
   }
-  const projected = stringifyProjected(format, graph, {
-    ...options,
-    overrides: options.sources?.policy === undefined
-      ? options.overrides
-      : [...options.sources.policy.overrides],
-  })
-  const blocking = blockingProjectionLosses(projected.losses)
-  if ((options.strict ?? true) && blocking.length > 0) {
-    throw new LockfileError(projectionError(blocking))
+  let projected: ProjectionResult
+  try {
+    projected = stringifyProjected(format, graph, {
+      ...options,
+      overrides: options.sources?.policy === undefined
+        ? options.overrides
+        : [...options.sources.policy.overrides],
+      deferDelivery: true,
+    })
+  } catch (error) {
+    if (!(error instanceof LockfileError)) throw error
+    return settleDiagnostics(error.diagnostics, options.onDiagnostic, error) as never
   }
+  const blocking = blockingProjectionLosses(projected.losses)
+  const refusing = (options.strict ?? true) && blocking.length > 0
+  settleDiagnostics(
+    projected.diagnostics,
+    options.onDiagnostic,
+    refusing ? new LockfileError(projectionError(blocking)) : undefined,
+    refusing ? blocking : [],
+  )
   return projected.output
 }
 
