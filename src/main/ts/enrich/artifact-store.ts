@@ -133,7 +133,15 @@ export function artifactStore(
   })
 }
 
-/** Creates the coherent operation-level store. */
+/**
+ * Creates a store of verified artifact bytes for an operation to use in place of
+ * the global one (`options.store`). `path` defaults to the global location and
+ * `maxBytes` to 5 GiB; eviction is always enforced.
+ *
+ * @throws `TypeError` for an empty or filesystem-root path, or a capacity that is
+ *   not a positive byte size.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#lockgraphstore
+ */
 export function lockgraphStore(
   path?: string,
   options: Readonly<{ maxBytes?: ByteSize }> = {},

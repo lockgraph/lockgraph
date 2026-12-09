@@ -164,10 +164,29 @@ function failedPreparation(
   }))
 }
 
+/**
+ * Builds a lockfile that a pinned manager version should accept in frozen mode
+ * without rewriting it. `options.target.managerVersion` is required. Install the
+ * candidate with that manager, then pass the result to `certifyFrozen`.
+ *
+ * @throws `LockfileError`: `ENRICH_REQUIRED`, `INVALID_INPUT`; `REGISTRY_UNAVAILABLE`
+ *   when a live registry fails.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#preparefrozen
+ */
 export function prepareFrozen(
   input: string | Graph,
   options: FrozenOptions,
 ): Promise<FrozenPreparationResult>
+/**
+ * Builds a lockfile and companion files, from the project's files, that a pinned
+ * manager version should accept in frozen mode without rewriting them.
+ * `options.target.managerVersion` is required. Install the candidate with that
+ * manager, then pass the result to `certifyFrozen`.
+ *
+ * @throws `LockfileError`: `ENRICH_REQUIRED`, `INVALID_INPUT`; `REGISTRY_UNAVAILABLE`
+ *   when a live registry fails.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#preparefrozen
+ */
 export function prepareFrozen(
   input: FileSource,
   options: ProjectFrozenOptions,
@@ -268,6 +287,18 @@ function mismatch(message: string, data?: Readonly<Record<string, unknown>>): ne
   })
 }
 
+/**
+ * Binds a real manager run to the `prepareFrozen` candidate that produced it: the
+ * files the run left behind must equal the candidate's. The caller runs the
+ * manager; lockgraph never shells out. The receipt gives integrity, not
+ * authenticity: it cannot be reused for another candidate, but cannot prove who
+ * ran the manager.
+ *
+ * @throws `LockfileError`: `FORMAT_MISMATCH` when the candidate was changed or not
+ *   created by this runtime, the run used another manager or version, or the
+ *   files it left differ from the candidate.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#certifyfrozen
+ */
 export async function certifyFrozen(
   candidate: FrozenCandidate,
   options: FrozenCertificationOptions,

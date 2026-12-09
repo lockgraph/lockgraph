@@ -74,7 +74,7 @@ Tests whether bytes are a specific format.
 
 **Returns** `boolean`.
 
-**Throws** nothing.
+**Throws** `LockfileError` — `FORMAT_MISMATCH` when `format` is not a known format id.
 
 ## parse
 
@@ -131,7 +131,8 @@ apart.
 
 **Returns** `Graph`.
 
-**Throws** `LockfileError` — `PARSE_FAILED`, `FORMAT_DETECT_FAILED`, `FORMAT_MISMATCH`.
+**Throws** `LockfileError` — `PARSE_FAILED`, `FORMAT_DETECT_FAILED`, `FORMAT_MISMATCH`;
+`INVALID_INPUT` for an invalid `registry`. A `TypeError` for a malformed `manifests` key.
 
 <!-- readme-example id="api-parse" mode="typecheck" -->
 ```ts
@@ -166,7 +167,9 @@ Emits a graph as a lockfile. `target` is required: a graph does not imply a form
 **Returns** `string`.
 
 **Throws** `LockfileError` — `ENRICH_REQUIRED` when the target needs material the
-graph does not carry; `IRREDUCIBLE_LOSS` under `strict`.
+graph does not carry; `IRREDUCIBLE_LOSS` under `strict`; `FORMAT_MISMATCH` for an unknown
+target; `MISSING_REQUIRED_FIELD` or `INVARIANT_VIOLATION` when a graph lacks what its target
+needs to be written.
 
 ## convert
 
@@ -194,8 +197,8 @@ Plus [common options](#common-options).
 
 **Returns** `Promise<string>`; `Promise<ProjectOutput>` for a `FileSource` input.
 
-**Throws** `LockfileError` — `ENRICH_REQUIRED`, `IRREDUCIBLE_LOSS`, `CAPABILITY_LACK`,
-`INVALID_INPUT`.
+**Throws** `LockfileError` — `FORMAT_DETECT_FAILED`, `ENRICH_REQUIRED`, `IRREDUCIBLE_LOSS`,
+`CAPABILITY_LACK`, `INVALID_INPUT`, and the codes of `parse` and `stringify`.
 
 <!-- readme-example id="api-convert" mode="typecheck" -->
 ```ts
@@ -757,8 +760,8 @@ prefix. Getting the binding right is the library's job, not the caller's.
 
 **Returns** `LiveRegistryAdapter`.
 
-**Throws** `LockfileError` — `INVALID_INPUT` when the shapes are mixed; a `TypeError` when
-`fetch` is not a function.
+**Throws** a `TypeError` when `fetch` is not a function. Mixing the shapes is not
+refused: the direct fields `url` and `authHeader` are ignored next to `cwd` or `config`.
 
 A packument request answered `404` reads as a package that does not exist. Any other
 error status, or a registry that cannot be reached, rejects `packument()` and
@@ -816,7 +819,7 @@ configuration. Use it when the resolved values are wanted rather than an adapter
 
 **Returns** `RegistryConfig`.
 
-**Throws** `LockfileError` — `INVALID_INPUT`.
+**Throws** nothing for a supported `config`.
 
 ## defaultFetch
 
@@ -844,7 +847,8 @@ Constructs a verified-byte store for an operation to use in place of the global 
 
 **Returns** `Store`.
 
-**Throws** `LockfileError` — `INVALID_INPUT` on a non-positive capacity.
+**Throws** a `TypeError` for an empty or filesystem-root store path, or a capacity that
+is not a positive byte size.
 
 Behaviour is described under [store](#store).
 
@@ -858,8 +862,8 @@ function engines(
 ): Condition
 ```
 
-A condition accepting a candidate only when its `engines` field is compatible with
-what is required.
+A condition accepting a candidate only when its `engines` field supports the minimum
+version of each required range. A declared `''` or `'*'` passes.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -875,7 +879,9 @@ what is required.
 function license(options: { allow?: readonly string[]; deny?: readonly string[] }): Condition
 ```
 
-A condition filtering candidates by licence identifier.
+A condition filtering candidates by licence identifier, read from the registry's
+manifest. A compound SPDX expression, or an adapter without `manifest()` such as
+`frozenRegistry`, makes it unevaluable, and the caller's unevaluable policy decides.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

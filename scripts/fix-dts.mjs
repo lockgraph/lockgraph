@@ -3,11 +3,18 @@
 // declarations. tsc keeps the source `.ts` extensions (the project uses
 // `allowImportingTsExtensions`); the shipped `.d.ts` must point at the emitted
 // `.js`. Same post-process as google/zx's build-dts.
-import { readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 const DIST = 'dist'
+const rewriteSpecifiers = source => source
+  .replace(/(\bfrom\s*['"]\.[^'"]*)\.ts(['"])/g, '$1.js$2')
+  .replace(/(\bimport\(['"]\.[^'"]*)\.ts(['"]\))/g, '$1.js$2')
 const files = readdirSync(DIST, { recursive: true })
   .map(rel => rel.split('\\').join('/'))
 let fixed = 0
@@ -15,9 +22,7 @@ for (const rel of files) {
   if (!rel.endsWith('.d.ts')) continue
   const path = `${DIST}/${rel}`
   const src = await readFile(path, 'utf8')
-  const out = src
-    .replace(/(\bfrom\s*['"]\.[^'"]*)\.ts(['"])/g, '$1.js$2')
-    .replace(/(\bimport\(['"]\.[^'"]*)\.ts(['"]\))/g, '$1.js$2')
+  const out = rewriteSpecifiers(src)
   if (out !== src) { await writeFile(path, out); fixed++ }
 }
 console.log(`fix-dts: rewrote .ts→.js specifiers in ${fixed} declaration files`)
@@ -33,7 +38,8 @@ const declarationFiles = files.filter(rel => rel.endsWith('.d.ts'))
 
 // `tsconfig.dts.json` deliberately strips comments to keep the published type
 // surface within its size budget. Preserve only the consumer-visible
-// deprecations that are part of public compatibility contracts.
+// deprecations that are part of public compatibility contracts, and the
+// entry-point docs added below.
 const publicDeprecations = [
   {
     path: 'api/public/registry.d.ts',
@@ -90,7 +96,96 @@ for (const deprecation of publicDeprecations) {
   }
 }
 
+// Every runtime export of the package is a public entry point, and each one
+// ships the doc comment its source declaration carries, so editors show it on
+// hover. The comments are authored in the source; a second declaration emit
+// that keeps comments supplies them, and only these are copied across. Each
+// entry is the declaration file and the names it declares. The build fails
+// when a runtime export is missing here or a declaration lacks its comment.
+const entryPointDocs = [
+  ['api/public/codecs.d.ts', ['detect', 'check', 'parse', 'stringify']],
+  ['api/public/complete.d.ts', ['engines', 'license', 'selectConstrained', 'complete']],
+  ['api/public/convert.d.ts', ['convert']],
+  ['api/public/enrich.d.ts', ['enrich']],
+  ['api/public/errors.d.ts', ['LockfileError']],
+  ['api/public/frozen.d.ts', ['prepareFrozen', 'certifyFrozen']],
+  ['api/public/modify.d.ts', ['modify']],
+  ['api/public/optimize.d.ts', ['removeUnreachable']],
+  ['api/public/refurbish.d.ts', ['refurbish']],
+  ['api/public/registry.d.ts', ['resolveRegistry', 'liveRegistry', 'frozenRegistry', 'defaultFetch']],
+  ['enrich/artifact-store.d.ts', ['lockgraphStore']],
+  ['source/operations.d.ts', ['overrideSource', 'assertSource']],
+  ['source/rules.d.ts', ['parseSourceRule']],
+]
+const runtimeExports = Object.keys(await import(pathToFileURL(resolve(DIST, 'index.js')).href)).sort()
+const documentedExports = entryPointDocs.flatMap(([, names]) => names).sort()
+const unlisted = runtimeExports.filter(name => !documentedExports.includes(name))
+const notExported = documentedExports.filter(name => !runtimeExports.includes(name))
+if (unlisted.length > 0 || notExported.length > 0) {
+  throw new Error(
+    `fix-dts: entry-point doc list differs from the runtime exports: unlisted [${unlisted}], not exported [${notExported}]`,
+  )
+}
+const commentedDist = mkdtempSync(join(tmpdir(), 'lockgraph-dts-'))
+const entryDocsByPath = new Map()
+try {
+  const typescript = dirname(createRequire(import.meta.url).resolve('typescript/package.json'))
+  const tsc = join(typescript, JSON.parse(await readFile(join(typescript, 'package.json'), 'utf8')).bin.tsc)
+  execFileSync(process.execPath, [
+    tsc, '-p', 'tsconfig.dts.json', '--removeComments', 'false', '--outDir', commentedDist,
+  ], { stdio: 'inherit' })
+  const declarationsOf = (source, names) => [...source.matchAll(
+    new RegExp(`^export (?:declare (?:function|const|class)|interface) (${names.join('|')})\\b.*$`, 'gm'),
+  )]
+  for (const [rel, names] of entryPointDocs) {
+    const commented = rewriteSpecifiers(await readFile(join(commentedDist, rel), 'utf8'))
+    const path = `${DIST}/${rel}`
+    let shipped = await readFile(path, 'utf8')
+    const sources = declarationsOf(commented, names)
+    const targets = declarationsOf(shipped, names)
+    const undeclared = names.filter(name => !sources.some(match => match[1] === name))
+    if (undeclared.length > 0) {
+      throw new Error(`fix-dts: ${rel} declares no [${undeclared}]`)
+    }
+    if (sources.length !== targets.length
+      || sources.some((match, index) => match[0] !== targets[index][0])) {
+      throw new Error(`fix-dts: entry-point declarations of ${rel} differ between the two emits`)
+    }
+    // The doc is the run of lines directly above the declaration: a closing
+    // ` */`, any ` *` lines, and the opening `/**` at the start of a line. Text
+    // inside the comment, such as a `/**` glob, cannot end the scan early.
+    const docs = sources.map(match => {
+      const above = commented.slice(0, match.index).split('\n').slice(0, -1)
+      let start = above.length - 1
+      const single = /^\/\*\*.*\*\/$/.test(above[start] ?? '')
+      if (!single) {
+        if (above[start] !== ' */') start = -1
+        else {
+          start--
+          while (start >= 0 && /^ \*( |$)/.test(above[start])) start--
+          if (start >= 0 && above[start] !== '/**') start = -1
+        }
+      }
+      if (start < 0) {
+        throw new Error(`fix-dts: ${rel}: entry point lacks a doc comment: ${match[0]}`)
+      }
+      return `${above.slice(start).join('\n')}\n`
+    })
+    for (let index = targets.length - 1; index >= 0; index--) {
+      const at = targets[index].index
+      shipped = shipped.slice(0, at) + docs[index] + shipped.slice(at)
+    }
+    await writeFile(path, shipped)
+    entryDocsByPath.set(rel, docs.map(doc => doc.trim()))
+  }
+} finally {
+  rmSync(commentedDist, { recursive: true, force: true })
+}
+const entryDocCount = [...entryDocsByPath.values()].reduce((sum, docs) => sum + docs.length, 0)
+console.log(`fix-dts: documented ${runtimeExports.length} entry points with ${entryDocCount} doc comments`)
+
 const expectedByPath = new Map()
+for (const [rel, docs] of entryDocsByPath) expectedByPath.set(rel, [...docs])
 for (const deprecation of publicDeprecations) {
   const expected = expectedByPath.get(deprecation.path) ?? []
   expected.push(deprecation.marker.trim())
@@ -101,15 +196,16 @@ for (const rel of declarationFiles) {
   const source = await readFile(`${DIST}/${rel}`, 'utf8')
   const comments = (source.match(/\/\*\*[\s\S]*?\*\//g) ?? []).map(comment => comment.trim())
   declarationJsdocCount += comments.length
-  const expected = expectedByPath.get(rel) ?? []
+  const expected = [...expectedByPath.get(rel) ?? []].sort()
+  comments.sort()
   if (comments.length !== expected.length
     || comments.some((comment, index) => comment !== expected[index])) {
     throw new Error(`fix-dts: declaration JSDoc set differs from the public contract in ${rel}`)
   }
 }
-if (declarationJsdocCount !== publicDeprecations.length) {
+if (declarationJsdocCount !== publicDeprecations.length + entryDocCount) {
   throw new Error(
-    `fix-dts: expected exactly ${publicDeprecations.length} declaration JSDoc comments, found ${declarationJsdocCount}`,
+    `fix-dts: expected exactly ${publicDeprecations.length + entryDocCount} declaration JSDoc comments, found ${declarationJsdocCount}`,
   )
 }
 console.log(`fix-dts: preserved ${publicDeprecations.length} public deprecation annotations`)

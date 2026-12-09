@@ -23,6 +23,15 @@ export interface EnrichOptions extends ProjectionOptions {
 
 export type EnrichResult = GraphOperationResult
 
+/**
+ * Fills everything `options.target` requires that the graph does not carry yet,
+ * from the sources the options allow, so that `stringify` can emit it.
+ *
+ * @throws `LockfileError`: `ENRICH_REQUIRED` when a required field cannot be filled,
+ *   `CAPABILITY_LACK`, `INVALID_INPUT`; `REGISTRY_UNAVAILABLE` when a live
+ *   registry fails.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#enrich
+ */
 export function enrich(graph: Graph, options: EnrichOptions): Promise<EnrichResult>
 /** @internal Source-compatibility for the pre-0.6 proof engine and its tests. */
 export function enrich(graph: InternalGraph, options: InternalEnrichOptions): Promise<InternalEnrichResult>

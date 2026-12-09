@@ -68,16 +68,43 @@ export interface SelectConstrainedResult {
   readonly rejected: readonly RejectedCandidate[]
 }
 
+/**
+ * A condition that accepts a candidate only when its `engines` field supports the
+ * minimum version of each range in `required` (engine name to semver range).
+ * A declared `''` or `'*'` passes. `'lenient'` mode, the default, also admits a
+ * candidate that declares no such engine; `'strict'` refuses it.
+ * Use it in `complete`'s `constraints` or `selectConstrained`'s `conditions`.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#engines
+ */
 export const engines = enginesInternal as unknown as (
   required: Readonly<Record<string, string>>,
   options?: Readonly<{ mode?: 'lenient' | 'strict' }>,
 ) => Condition
 
+/**
+ * A condition that filters candidates by licence identifier: only `allow`
+ * identifiers pass, and `deny` identifiers are refused. It reads the licence from
+ * the registry's manifest, so a compound SPDX expression, or a registry adapter
+ * without `manifest()` such as `frozenRegistry`, makes it unevaluable, and
+ * `onUnevaluable` decides.
+ * Use it in `complete`'s `constraints` or `selectConstrained`'s `conditions`.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#license
+ */
 export const license = licenseInternal as unknown as (options: Readonly<{
   allow?: readonly string[]
   deny?: readonly string[]
 }>) => Condition
 
+/**
+ * Picks the highest version of `name` that satisfies `range` and every condition,
+ * from registry metadata. Takes no graph. Returns the selected version, if any,
+ * and each rejected candidate with the condition that refused it.
+ *
+ * @throws `LockfileError`: `REGISTRY_UNAVAILABLE` when the registry fails or cannot be reached.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#selectconstrained
+ */
 export const selectConstrained = selectConstrainedInternal as unknown as (
   name: string,
   range: string,
@@ -100,6 +127,19 @@ export interface CompleteResult extends GraphOperationResult {
   readonly removed: readonly NodeId[]
 }
 
+/**
+ * Resolves the transitive dependencies a change introduced and wires their edges,
+ * optionally retiring the nodes it stranded (`pruneOrphans`). Pass
+ * `modify(...).frontier` as `seed` to bound the pass to that change.
+ * A dependency reuses an existing version only when it satisfies the range,
+ * except in a Yarn lock, where a descriptor identical to an existing entry key
+ * shares that entry's resolution; a `COMPLETION_DESCRIPTOR_RESOLUTION_SHARED`
+ * warning reports it.
+ *
+ * @throws `LockfileError`: `COMPLETION_FAILED`, `INVALID_INPUT`;
+ *   `REGISTRY_UNAVAILABLE` when a live registry fails.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#complete
+ */
 export function complete(graph: Graph, options: CompleteOptions): Promise<CompleteResult>
 /** @internal Core-graph compatibility; stripped from the declaration. */
 export function complete(

@@ -47,6 +47,13 @@ export interface ProjectionLoss {
   readonly reason: DiagnosticCode
 }
 
+/**
+ * The error every domain failure throws. `code` names the cause; `diagnostics`
+ * holds everything the operation had emitted when it failed; `losses`, on a
+ * projection failure, says what could not survive and what would admit it.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#lockfileerror
+ */
 export interface LockfileError extends Error {
   readonly code: LockfileErrorCode
   readonly diagnostics: readonly Diagnostic[]
@@ -65,7 +72,15 @@ interface LockfileErrorConstructor {
   }>): LockfileError
 }
 
-/** The public constructor is the core runtime identity with a stable 0.6 view. */
+// The public constructor is the core runtime identity with a stable 0.6 view.
+/**
+ * The error every domain failure throws. `code` names the cause; `diagnostics`
+ * holds everything the operation had emitted when it failed; `losses`, on a
+ * projection failure, says what could not survive and what would admit it.
+ * A malformed argument throws a `TypeError` instead.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#lockfileerror
+ */
 export const LockfileError = InternalLockfileError as unknown as LockfileErrorConstructor
 
 function publicRemedy(value: InternalProjectionRemedy): ProjectionRemedy {

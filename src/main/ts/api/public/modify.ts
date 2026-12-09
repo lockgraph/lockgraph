@@ -84,6 +84,23 @@ export interface ModifyResult extends GraphOperationResult {
   readonly frontier: GraphFrontier
 }
 
+/**
+ * Applies one edit, or an ordered batch, to a graph: replace a version, pin an
+ * override, change a declared range, add or remove a dependency, apply a patch,
+ * filter by licence. Returns the edited graph and the frontier to pass to
+ * `complete` as `seed`.
+ *
+ * @example
+ * ```ts
+ * const bumped = await modify(graph,
+ *   { kind: 'replaceVersion', selector: { name: 'lodash' }, to: '4.17.21' },
+ *   { target: 'npm-3' })
+ * await complete(bumped.graph, { target: 'npm-3', seed: bumped.frontier })
+ * ```
+ *
+ * @throws `LockfileError`: `INVALID_INPUT`, `CAPABILITY_LACK`.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#modify
+ */
 export function modify(
   graph: Graph,
   change: Modification | readonly Modification[],

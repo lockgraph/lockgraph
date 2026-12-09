@@ -148,15 +148,40 @@ export interface LiveRegistryAdapter extends RemoteArtifactRegistry {
   ): Promise<Readonly<Record<string, readonly RawAdvisory[]>>>
 }
 
+/**
+ * Resolves registry routing and credentials from the package manager's own
+ * configuration (`options.config` names its grammar). Use it when the resolved
+ * values are wanted rather than an adapter.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#resolveregistry
+ */
 export const resolveRegistry = resolveRegistryInternal as unknown as (
   cwd: string,
   options: ResolveRegistryOptions,
 ) => RegistryConfig
 
+/**
+ * Creates a network-backed registry adapter, the only source of remote bytes.
+ * An operation reaches the network only through an adapter like this one passed
+ * in its options, for example in `sources.artifacts`. Credentials are bound to
+ * their registry route and re-authorized on every request and redirect hop.
+ * A failed `packument()`, `resolve()` or `audit()` request rejects with
+ * `LockfileError` `REGISTRY_UNAVAILABLE`; a packument `404` reads as a package
+ * that does not exist.
+ *
+ * @throws `TypeError` when `fetch` is not a function.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#liveregistry
+ */
 export const liveRegistry = liveRegistryInternal as unknown as (
   options?: LiveRegistryOptions,
 ) => LiveRegistryAdapter
 
+/**
+ * Creates a registry adapter that answers only from what the graph already
+ * records. Performs no network access; never throws.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#frozenregistry
+ */
 export function frozenRegistry(graph: Graph): RegistryAdapter
 /** @internal Core-graph compatibility; stripped from the declaration. */
 export function frozenRegistry(graph: InternalGraph): InternalRegistryAdapter
@@ -169,6 +194,12 @@ export function frozenRegistry(
     : adapter
 }
 
+/**
+ * The transport used when none is supplied. Exported so a custom `fetch` can
+ * wrap it rather than reimplement it.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#defaultfetch
+ */
 export const defaultFetch: Fetch = nodeFetchNative as Fetch
 
 /** @internal Adapts an external public registry to the existing core. */

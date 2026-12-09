@@ -372,6 +372,17 @@ function unmatchedItems(
     .map(rule => item('unmatched', format, rule)))
 }
 
+/**
+ * Rewrites the source locators a lockfile records, for example to move every
+ * package behind an internal repository manager. Edits the text in place: only
+ * the rewritten URLs change, and digests are never touched. `result.ok` is
+ * false when an entry could not be rewritten or a rule matched nothing.
+ * Supports npm, yarn-classic, pnpm and deno locks.
+ *
+ * @throws `LockfileError`: `CAPABILITY_LACK` for an unsupported format, `FORMAT_DETECT_FAILED`.
+ * @throws `TypeError` for a malformed rule.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#overridesource
+ */
 export function overrideSource(
   input: string,
   rulesInput: string | SourceRule | readonly (string | SourceRule)[],
@@ -436,6 +447,16 @@ export function overrideSource(
   })
 }
 
+/**
+ * Checks, without changing anything, that the packages each rule selects already
+ * resolve from its destination. `result.ok` is false on any violation, on an
+ * entry whose source the lock does not record, or on a rule that matched nothing.
+ * Supports npm, yarn-classic, pnpm and deno locks.
+ *
+ * @throws `LockfileError`: `CAPABILITY_LACK` for an unsupported format, `FORMAT_DETECT_FAILED`.
+ * @throws `TypeError` for a malformed rule.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#assertsource
+ */
 export function assertSource(
   input: string,
   rulesInput: string | SourceRule | readonly (string | SourceRule)[],

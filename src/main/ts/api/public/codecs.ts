@@ -40,10 +40,22 @@ export interface StringifyOptions extends ObserveOptions {
   readonly sources?: Pick<OperationSources, 'policy'>
 }
 
+/**
+ * Identifies a lockfile's format from its text.
+ * Returns `undefined` when no format matches; never throws.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#detect
+ */
 export function detect(input: string): FormatId | undefined {
   return detectInternal(input)
 }
 
+/**
+ * Tests whether a lockfile's text is the given format.
+ *
+ * @throws `LockfileError`: `FORMAT_MISMATCH` when `format` is not a known format id.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#check
+ */
 export function check(input: string, format: FormatId): boolean
 /** @internal Pre-0.6 source compatibility; stripped from the declaration. */
 export function check(format: FormatId, input: string): boolean
@@ -55,6 +67,25 @@ interface InternalParseOptionsWithFormat extends InternalParseOptions {
   readonly format?: FormatId
 }
 
+/**
+ * Reads a lockfile into a `Graph`. Synchronous; no network access.
+ * The format is detected when omitted. `options.cwd` points discovery at the
+ * project for workspace, override and registry material; `options.manifests`
+ * supplies the `package.json` objects a yarn-classic lock needs to tell a root
+ * request from a stale one. Non-fatal findings go to `options.onDiagnostic`.
+ *
+ * @example
+ * ```ts
+ * const graph = parse(await readFile('pnpm-lock.yaml', 'utf8'))
+ * graph.byName('lodash') // every lodash node id
+ * ```
+ *
+ * @throws `LockfileError`: `PARSE_FAILED`; `FORMAT_DETECT_FAILED` when no format
+ *   matches; `FORMAT_MISMATCH` when the text is not the given format;
+ *   `INVALID_INPUT` for an invalid `options.registry`.
+ * @throws `TypeError` for a `manifests` key that is not a POSIX workspace path.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#parse
+ */
 export function parse(
   input: string,
   format?: FormatId,
@@ -124,6 +155,17 @@ interface InternalStringifyOptionsWithFormat extends InternalStringifyOptions {
   readonly format?: FormatId
 }
 
+/**
+ * Emits a graph as a lockfile of the target format. Performs no I/O.
+ * Strict by default: a graph the target cannot represent without loss is refused;
+ * `strict: false` emits it and reports each loss as a diagnostic.
+ *
+ * @throws `LockfileError`: `ENRICH_REQUIRED` when the target needs material the
+ *   graph does not carry (see `enrich`); `IRREDUCIBLE_LOSS` under `strict`;
+ *   `FORMAT_MISMATCH` for an unknown target; `MISSING_REQUIRED_FIELD` or
+ *   `INVARIANT_VIOLATION` when a graph lacks what its target needs to be written.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#stringify
+ */
 export function stringify(
   graph: Graph,
   target: TargetInput,

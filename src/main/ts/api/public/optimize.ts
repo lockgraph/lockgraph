@@ -27,6 +27,13 @@ export interface RemoveUnreachableResult extends GraphOperationResult {
   readonly removed: readonly NodeId[]
 }
 
+/**
+ * Removes the nodes no workspace can reach (mark and sweep). Synchronous,
+ * deterministic and idempotent. A graph with no workspace anchor is reported as
+ * a diagnostic and left whole rather than emptied; never throws.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#removeunreachable
+ */
 export function removeUnreachable(
   graph: Graph,
   options?: RemoveUnreachableOptions,

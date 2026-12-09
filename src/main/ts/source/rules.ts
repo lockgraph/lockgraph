@@ -157,6 +157,13 @@ function parseGitSelector(value: string, raw: string): Readonly<{
   })
 }
 
+/**
+ * Validates one `<selector>=<destination>` source rule and returns its normalized
+ * form, for tools that take rules from a command line.
+ *
+ * @throws `TypeError` for a malformed rule.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#parsesourcerule
+ */
 export function parseSourceRule(raw: string): SourceRule {
   if (typeof raw !== 'string' || raw.trim() === '') {
     throw new TypeError('Source rule must be a non-empty string')

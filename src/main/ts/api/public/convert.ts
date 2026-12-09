@@ -193,8 +193,48 @@ export function renderCompanionFiles(
   return Object.freeze(output.sort((left, right) => left.path.localeCompare(right.path)))
 }
 
+/**
+ * Converts lockfile text to `options.target`: `parse`, then `enrich`, then `stringify`.
+ * Asynchronous because filling the target's gaps may read manifests, a registry
+ * or cached archives; it reaches the network only through a registry adapter
+ * the options supply.
+ * Strict by default, like `stringify`.
+ *
+ * @example
+ * ```ts
+ * const npmLock = await convert(await readFile('pnpm-lock.yaml', 'utf8'), {
+ *   target: 'npm-3',
+ *   cwd: process.cwd(),
+ * })
+ * ```
+ *
+ * @throws `LockfileError`: `FORMAT_DETECT_FAILED`, `ENRICH_REQUIRED`,
+ *   `IRREDUCIBLE_LOSS`, `CAPABILITY_LACK`, `INVALID_INPUT`, and the codes of
+ *   `parse` and `stringify`; `REGISTRY_UNAVAILABLE` when a live registry fails.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#convert
+ */
 export function convert(input: string, options: ConvertOptions): Promise<string>
+/**
+ * Converts a parsed graph to `options.target`: `enrich`, then `stringify`.
+ * Asynchronous because filling the target's gaps may read manifests, a registry
+ * or cached archives. Strict by default, like `stringify`.
+ *
+ * @throws `LockfileError`: `ENRICH_REQUIRED`, `IRREDUCIBLE_LOSS`, `CAPABILITY_LACK`,
+ *   `INVALID_INPUT`, and the codes of `stringify`; `REGISTRY_UNAVAILABLE` when a
+ *   live registry fails.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#convert
+ */
 export function convert(input: Graph, options: ConvertOptions): Promise<string>
+/**
+ * Converts a project, given as its files, to `options.target`. Returns the lockfile
+ * and the companion files the target manager needs changed with it. The project's
+ * manifests are the manifest authority, and the contract is always `'install'`.
+ *
+ * @throws `LockfileError`: `FORMAT_DETECT_FAILED`, `ENRICH_REQUIRED`,
+ *   `IRREDUCIBLE_LOSS`, `CAPABILITY_LACK`, `INVALID_INPUT`, and the codes of
+ *   `parse` and `stringify`; `REGISTRY_UNAVAILABLE` when a live registry fails.
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#project-form
+ */
 export function convert(input: FileSource, options: ProjectConvertOptions): Promise<ProjectOutput>
 /** @internal Source compatibility for the pre-0.6 conversion boundary. */
 export function convert(input: InternalConvertInput, options: InternalConvertOptions): Promise<string>

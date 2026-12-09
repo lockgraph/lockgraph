@@ -61,8 +61,12 @@ export interface RefurbishResult {
 }
 
 /**
- * Repair payload fields on existing nodes for the graph's own lockfile format.
- * This does not complete, materialize, or project the graph.
+ * Repairs payload fields (integrity, checksums) on nodes that already exist, in
+ * the graph's own format: `format` is the lock's format, not a target. It does
+ * not add nodes or project the graph. `result.unresolved` carries each gap left
+ * open, with the reason.
+ *
+ * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#refurbish
  */
 export async function refurbish(
   graph: Graph,
