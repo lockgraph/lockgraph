@@ -123,15 +123,20 @@ export async function startFrozenRegistry(
 
 export async function stopFrozenRegistry(child: ChildProcess | undefined): Promise<void> {
   if (child === undefined || child.exitCode !== null || child.signalCode !== null) return
-  child.kill('SIGTERM')
+  // A loaded machine can take longer than the SIGTERM grace to schedule the child's
+  // exit. Escalate to SIGKILL and wait for the exit; only a process that survives
+  // SIGKILL too is a failure, since the point of teardown is that it is gone.
   await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => {
+    let kill: NodeJS.Timeout | undefined
+    const term = setTimeout(() => {
       child.kill('SIGKILL')
-      reject(new Error('local frozen registry did not stop after SIGTERM'))
+      kill = setTimeout(() => reject(new Error('local frozen registry survived SIGKILL')), 10_000)
     }, 2_000)
     child.once('exit', () => {
-      clearTimeout(timeout)
+      clearTimeout(term)
+      clearTimeout(kill)
       resolve()
     })
+    child.kill('SIGTERM')
   })
 }
