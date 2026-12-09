@@ -29,6 +29,7 @@ import { inheritMutationLineage } from '../api/mutation-lineage.ts'
 import { optimizeUnreachable } from './_optimize.ts'
 import { readWorkspaceFileBytes } from './_path.ts'
 import {
+  isPlainSymlScalar,
   parse as parseSyml,
   stringify as stringifySyml,
   type SymlMap,
@@ -3407,11 +3408,14 @@ function unquoteMetadataScalar(output: string, key: string, value: string): stri
 // on an entry-level (2-space indent) `conditions: "..."` line whose quoted body
 // contains no `\` escape — i.e. no embedded `"`, `\n`, `\t`, `\r`, or non-ASCII —
 // which holds for every real yarn condition token. Any line with an escape is
-// left quoted (lossless) rather than risk corrupting it.
+// left quoted (lossless) rather than risk corrupting it. A body yarn itself would
+// quote stays quoted: a negated condition `!os=win32` begins with a YAML tag
+// indicator, yarn writes `conditions: "!os=win32"`, and bare it is a tag yarn's
+// parser refuses (`unknown tag !<!os=win32>`), rejecting the whole lock.
 function unquoteConditionsScalars(output: string): string {
   return output.replace(
     /^(  conditions): "([^"\\]*)"$/gm,
-    (_m, key: string, body: string) => `${key}: ${body}`,
+    (line, key: string, body: string) => (isPlainSymlScalar(body) ? `${key}: ${body}` : line),
   )
 }
 

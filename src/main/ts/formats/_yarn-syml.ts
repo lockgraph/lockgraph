@@ -240,6 +240,11 @@ export function parse(input: string): SymlMap {
 
 // === SERIALIZE ==============================================================
 
+/** Whether yarn writes this scalar bare: its `simpleStringPattern`. */
+export function isPlainSymlScalar(raw: string): boolean {
+  return SYML_SIMPLE_STRING_RE.test(raw)
+}
+
 function needsQuotes(raw: string): boolean {
   // Quote exactly when yarn would: i.e. when the value is NOT a simple string
   // per the upstream `simpleStringPattern`. See SYML_SIMPLE_STRING_RE above.

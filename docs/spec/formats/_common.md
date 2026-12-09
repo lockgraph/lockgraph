@@ -131,6 +131,12 @@ etc.) sort their entries alphabetically by name.
 nuances the earlier draft got wrong (#117):
 
 - **`dependenciesMeta` precedes `peerDependenciesMeta`** (not the reverse).
+- **A negated condition stays quoted.** yarn writes `conditions:` bare when its
+  plain-scalar pattern allows (`os=darwin & cpu=arm64`, `(os=linux | os=darwin)`),
+  and quoted otherwise: a leading `!` is a YAML tag indicator, so `!os=win32` is
+  written `conditions: "!os=win32"`. Bare, yarn's own parser refuses the whole lock
+  (`unknown tag !<!os=win32>`; yarn 3.1.1, 4.13.0 and 4.19.0, measured 2026-12-07
+  on two corpus locks that lockgraph ≤ 0.9.3 replayed).
 - **The trailing block is `… bin, checksum, conditions, languageName,
   linkType`** — `checksum` comes **before** `languageName`/`linkType`, and
   `conditions` sits **between** `checksum` and `languageName`

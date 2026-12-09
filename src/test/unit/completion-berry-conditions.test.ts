@@ -278,7 +278,9 @@ describe('completion → yarn-berry emit derives platform/peer fields from struc
   it('composes a NEGATED os value with the ! BEFORE the axis (yarn toConditionToken)', async () => {
     const { graph } = await completeTransitives(seed(), registry)
     const out = stringify('yarn-berry-v8', graph, { strict: false })
-    expect(out).toContain('conditions: !os=win32') // NOT `os=!win32` (would be YN0028)
+    // NOT `os=!win32` (would be YN0028). Quoted, as yarn writes it: a bare leading
+    // `!` is a YAML tag, which yarn's parser refuses (`unknown tag !<!os=win32>`).
+    expect(out).toContain('conditions: "!os=win32"')
     expect(out).not.toContain('os=!win32')
   })
 
