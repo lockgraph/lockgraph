@@ -120,6 +120,25 @@ bin, checksum, conditions, languageName, linkType
 Fields not present on the graph are absent. Sub-blocks (`dependencies`
 etc.) sort their entries alphabetically by name.
 
+A sub-block holds **one entry per dependency name**. Valid canonical graphs can
+bind one name to two packages:
+
+- npm installs two copies of `mkdirp@0.5.1` that resolve `minimist` to `0.0.8`
+  and `1.2.0`, and lockgraph keeps them as one node with two `minimist` edges;
+- a deno root imports `npm:@types/node@18` and `npm:@types/node@22`.
+
+Yarn resolves a descriptor once, so a Berry lock cannot say this. The emitter keeps
+the first edge for the name in `graph.out` order (edge kind `dep`, `dev`, `optional`,
+then destination node id; for example `minimist@0.0.8` before `minimist@1.2.0`). It
+reports each other edge as `RECIPE_FEATURE_DROPPED`, with the edge as subject and
+`data.feature: 'dependency-name-collision'`.
+
+That loss is inherent: strict output refuses with `IRREDUCIBLE_LOSS`, and
+`strict: false` writes the lock and reports the dropped edge. lockgraph
+0.9.3 threw `INVARIANT_VIOLATION` in both modes instead. That affected about a third
+of the npm corpus: 643 of 1,797 locks could not be converted to any Berry version
+(measured 2026-12-08).
+
 *Authority.* This schedule is yarn's `Manifest.exportTo` field-write order
 (`yarnpkg-core/sources/Manifest.ts` — `version` → `bin` → `dependencies` →
 `optionalDependencies` → `peerDependencies` → `dependenciesMeta` →

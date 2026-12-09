@@ -8,7 +8,7 @@ import {
   optimize as optimizeV9,
 } from '../../main/ts/formats/yarn-berry-v9.ts'
 import { parse as parseV4 } from '../../main/ts/formats/yarn-berry-v4.ts'
-import { parse as parsePublic, refurbish as refurbishPublic, stringify as stringifyPublic } from '../../main/ts/index.ts'
+import { LockfileError, parse as parsePublic, refurbish as refurbishPublic, stringify as stringifyPublic } from '../../main/ts/index.ts'
 import {
   baseSpecOfPatchLocator,
   patchLocatorOfResolution,
@@ -639,6 +639,60 @@ describe('stringify', () => {
     })
     return b.seal()
   }
+
+  describe('one dependency name bound to two versions', () => {
+    // A deno root importing `npm:@types/node@18` and `npm:@types/node@22` depends on
+    // both versions under one name; a Berry dependency block holds one entry per name.
+    const sri = (fill: string) => `sha512-${Buffer.alloc(64, fill).toString('base64')}`
+    const lockOf = (extra: Record<string, string> = {}) => `${JSON.stringify({
+      version: '5',
+      specifiers: { 'npm:@types/node@18': '18.16.19', 'npm:@types/node@22': '22.14.0', ...extra },
+      npm: {
+        '@types/node@18.16.19': { integrity: sri('a') },
+        '@types/node@22.14.0': { integrity: sri('b') },
+        ...Object.fromEntries(Object.values(extra).map(version => [`typescript@${version}`, { integrity: sri('c') }])),
+      },
+      workspace: { dependencies: ['npm:@types/node@18', 'npm:@types/node@22', ...Object.keys(extra)] },
+    }, null, 2)}\n`
+    const droppedEdges = (diagnostics: readonly { code: string, subject?: unknown }[]) => diagnostics
+      .filter(diagnostic => diagnostic.code === 'RECIPE_FEATURE_DROPPED')
+      .map(diagnostic => diagnostic.subject)
+
+    it('keeps one version and names the dropped edge when strict is off', () => {
+      const diagnostics: Array<{ code: string, subject?: unknown }> = []
+      const output = stringifyPublic(parsePublic(lockOf(), 'deno-v5'), 'yarn-berry-v10', {
+        strict: false,
+        onDiagnostic: diagnostic => diagnostics.push(diagnostic),
+      })
+
+      expect(output.match(/^ {4}"?@types\/node"?: /gm)).toHaveLength(1)
+      expect(output).toContain('"@types/node@npm:18.16.19"')
+      expect(droppedEdges(diagnostics)).toEqual([
+        { source: '@0.0.0', target: '@types/node@22.14.0', kind: 'dep' },
+      ])
+    })
+
+    it('names the dropped edge even where a plugin-compat gap hides the graph comparison', () => {
+      // typescript has a Berry builtin compat patch; its overlay gap suppresses the
+      // generic graph-mismatch probe, so only the emitter can report the drop.
+      const diagnostics: Array<{ code: string, subject?: unknown }> = []
+      stringifyPublic(parsePublic(lockOf({ 'npm:typescript@5.4.5': '5.4.5' }), 'deno-v5'), 'yarn-berry-v10', {
+        strict: false,
+        onDiagnostic: diagnostic => diagnostics.push(diagnostic),
+      })
+
+      expect(droppedEdges(diagnostics)).toHaveLength(1)
+    })
+
+    it('refuses in strict mode as an irreducible loss of that edge', () => {
+      let error: unknown
+      try { stringifyPublic(parsePublic(lockOf(), 'deno-v5'), 'yarn-berry-v10') } catch (caught) { error = caught }
+
+      expect(error).toBeInstanceOf(LockfileError)
+      expect(error).toMatchObject({ code: 'IRREDUCIBLE_LOSS' })
+      expect((error as LockfileError).losses?.map(loss => loss.feature)).toContain('dependency-name-collision')
+    })
+  })
 
   it('emits a canonical npm registry node as `<name>@npm:<version>` with node linkType/languageName', () => {
     const out = stringifyV9(buildRegistryNodeGraph())

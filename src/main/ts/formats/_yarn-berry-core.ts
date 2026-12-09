@@ -2943,7 +2943,7 @@ function entryOfNode(
   // the lock) back into the SAME block so a same-format round-trip is byte-faithful
   // (re-sorted by name with the live edges to match yarn's alphabetical order).
   const dependencies = withUnresolvedDepRefs(
-    edgeBlockOfKinds(graph, node, ['dep', 'dev', 'optional'], config),
+    edgeBlockOfKinds(graph, node, ['dep', 'dev', 'optional'], config, { emitDiagnostic }),
     unresolvedDepRefsOfNode(graph, node.id, 'dependencies'),
   )
   if (dependencies !== undefined) entry['dependencies'] = dependencies
@@ -2951,7 +2951,7 @@ function entryOfNode(
   const peerDependencies = extraBlockOfNode(node, 'peerDependencies')
     ?? rawPeerDependenciesBlockOfNode(graph, node.id)
     ?? coerceSymlMap(payload?.peerDependencies)                 // completion-added node
-    ?? edgeBlockOfKinds(graph, node, ['peer'], config, { skipMissingRange: true })
+    ?? edgeBlockOfKinds(graph, node, ['peer'], config, { skipMissingRange: true, emitDiagnostic })
   if (peerDependencies !== undefined) entry['peerDependencies'] = peerDependencies
 
   // Canonical yarn schedule places `dependenciesMeta` BEFORE `peerDependenciesMeta`
@@ -3147,25 +3147,35 @@ function edgeBlockOfKinds(
   node: Node,
   kinds: readonly EdgeKind[],
   config: YarnBerryFamilyConfig,
-  options: { skipMissingRange?: boolean } = {},
+  options: {
+    skipMissingRange?: boolean
+    emitDiagnostic?: (diagnostic: Diagnostic) => void
+  } = {},
 ): SymlMap | undefined {
   const edges = kinds.flatMap(kind => graph.out(node.id, kind))
   if (edges.length === 0) return undefined
 
   const blockEntries: Array<[string, string]> = []
-  // depName -> dst. When several kinds fold into one block, the only realistic
-  // collision is the SAME target reached as both a `dep` and an `optional` edge
-  // — berry lists it ONCE in `dependencies` (flagged optional via
-  // dependenciesMeta), so the second kind collapses onto the first. A collision
-  // on a DIFFERENT target is a genuine emit conflict (two packages claiming one
-  // key) and still throws.
-  const seen = new Map<string, string>()   // depName -> dst NodeId (string)
+  // depName -> dst. A block holds one entry per name. The SAME target reached as
+  // both a `dep` and an `optional` edge is listed once (flagged optional via
+  // dependenciesMeta). A DIFFERENT target under the same name is valid graph
+  // state Berry cannot encode: npm dedupes two copies of `mkdirp@0.5.1` that
+  // resolve `minimist` differently into one node, and a deno root may import
+  // `npm:@types/node@18` and `@22`. The first edge in `graph.out` order (kind,
+  // then destination id) is kept and every other one is reported as dropped, so
+  // strict output refuses and `strict: false` names the edge it lost.
+  const seen = new Map<string, NodeId>()   // depName -> kept dst
 
   for (const edge of edges) {
     const entry = dependencyBlockEntry(graph, node, edge, config, options.skipMissingRange === true)
     if (entry === undefined) continue
-    if (!recordDependencyTarget(seen, entry.name, entry.dst, node.id)) continue
-    blockEntries.push([entry.name, entry.range])
+    const kept = seen.get(entry.name)
+    if (kept === undefined) {
+      seen.set(entry.name, entry.dst)
+      blockEntries.push([entry.name, entry.range])
+    } else if (kept !== entry.dst) {
+      options.emitDiagnostic?.(droppedDependencyNameDiagnostic(node.id, edge, entry.name, kept))
+    }
   }
 
   if (blockEntries.length === 0) return undefined
@@ -3212,22 +3222,20 @@ function dependencyBlockEntry(
   }
 }
 
-function recordDependencyTarget(
-  seen: Map<string, string>,
+function droppedDependencyNameDiagnostic(
+  source: NodeId,
+  edge: Edge,
   name: string,
-  dst: NodeId,
-  sourceId: NodeId,
-): boolean {
-  const prior = seen.get(name)
-  if (prior === dst) return false
-  if (prior !== undefined) {
-    throw new LockfileError({
-      code: 'INVARIANT_VIOLATION',
-      message: `cannot emit duplicate dependency key ${name} from ${sourceId} (targets ${prior} and ${dst})`,
-    })
+  kept: NodeId,
+): Diagnostic {
+  return {
+    code: 'RECIPE_FEATURE_DROPPED',
+    severity: 'warning',
+    subject: { src: source, dst: edge.dst, kind: edge.kind },
+    message: `${source} depends on ${name} as both ${kept} and ${edge.dst}; a yarn-berry `
+      + `dependency block holds one entry per name, so the edge to ${edge.dst} is dropped`,
+    data: { feature: 'dependency-name-collision', name, kept, dropped: edge.dst },
   }
-  seen.set(name, dst)
-  return true
 }
 
 // F8 — fold the verbatim Rung-4-dropped refs into a (possibly undefined)
