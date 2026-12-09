@@ -46,6 +46,7 @@ filesystem failure when available. Projection failures may also expose a frozen
 | `ENRICH_REQUIRED` | Strict projection found only enrichable losses. | Supply the indicated `losses[].remedy` evidence, run enrich/project APIs, then retry. |
 | `IRREDUCIBLE_LOSS` | Strict projection found inherent semantic loss, or an emitter found a structural identity collision it cannot encode. | Choose a capable target, use `strict: false` only when the loss is accepted, or repair the graph collision. |
 | `INVARIANT_VIOLATION` | Format emission or graph reconstruction encountered internally inconsistent canonical state. | Treat as corrupt/hand-built graph state or a library bug; rebuild from valid input and retain the repro. |
+| `REGISTRY_UNAVAILABLE` | A registry the operation was told to use could not serve a request: a packument request answered an error status other than `404` (which means the package does not exist), a bulk advisory request answered any error status, or the registry could not be reached. The diagnostic carries `data: { operation, url, status? }` with URL userinfo masked; a network failure is the `cause`. | Check the registry URL, credentials and network, then retry; or run offline without the registry source. |
 
 ### `GraphError`
 

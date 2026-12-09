@@ -757,7 +757,22 @@ prefix. Getting the binding right is the library's job, not the caller's.
 
 **Returns** `LiveRegistryAdapter`.
 
-**Throws** `LockfileError` — `INVALID_INPUT` when the shapes are mixed.
+**Throws** `LockfileError` — `INVALID_INPUT` when the shapes are mixed; a `TypeError` when
+`fetch` is not a function.
+
+A packument request answered `404` reads as a package that does not exist. Any other
+error status, or a registry that cannot be reached, rejects `packument()` and
+`resolve()` with `LockfileError` `REGISTRY_UNAVAILABLE`. So does any error status,
+`404` included, on the bulk advisory request `audit()`.
+
+The error's single diagnostic names the package (for `audit()`, the batch's package
+names) as `subject`, and carries `data: { operation, url, status? }`. Userinfo in the
+URL is masked. A network failure is kept as `cause`.
+
+`manifest()` and the `libc` backfill inside `resolve()` treat a failure as an absent
+manifest. Operations surface the refusal unchanged, except where they document their
+own diagnostic for it: `enrich`'s artifact fetch reports `ENRICH_ARTIFACT_REGISTRY_METADATA_FAILED`. A
+rejection from your `limit` scheduler is yours and propagates as it is.
 
 A URL is requested only when it lies inside that package's configured route or is
 attested by exact name-and-version metadata. Redirects are followed manually and

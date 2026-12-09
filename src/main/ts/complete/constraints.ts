@@ -8,6 +8,7 @@
 // PM produces; see / spec/bindings/constraints-api.md).
 
 import semver from 'semver'
+import { LockfileError } from '../api/errors.ts'
 import type { Packument, PackumentVersion, RegistryAdapter } from '../registry/types.ts'
 import { isLicenseFlagged, isLicenseExpression } from '../recipe/license.ts'
 import type { RejectedCandidate } from './diagnostics.ts'
@@ -244,8 +245,13 @@ async function evaluateOne(
     try {
       verdict = await c.evaluate(ctx)
     } catch (cause) {
-      // Node-14-safe: no Error `cause` option.
-      throw new Error(`completion constraint '${c.kind}' threw for ${ctx.name}@${ctx.version}: ${errMessage(cause)}`)
+      // A typed refusal (a registry the condition queried is unavailable) keeps its
+      // code: the caller decides on the code, not on a message. Anything else is a
+      // broken checker; the wrapper names it and keeps the original as `cause`.
+      if (cause instanceof LockfileError) throw cause
+      const error = new Error(`completion constraint '${c.kind}' threw for ${ctx.name}@${ctx.version}: ${errMessage(cause)}`)
+      Object.defineProperty(error, 'cause', { value: cause, writable: true, configurable: true })
+      throw error
     }
     if (verdict.ok === true) continue
     if (verdict.ok === 'unevaluable' && onUnevaluable === 'accept') continue

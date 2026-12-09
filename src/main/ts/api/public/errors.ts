@@ -20,6 +20,7 @@ export type LockfileErrorCode =
   | 'ENRICH_REQUIRED'
   | 'MISSING_REQUIRED_FIELD'
   | 'INVARIANT_VIOLATION'
+  | 'REGISTRY_UNAVAILABLE'
 
 export type ProjectionLossClass =
   | 'enrichable'

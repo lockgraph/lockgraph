@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import semver from 'semver'
+import { LockfileError } from '../../main/ts/api/errors.ts'
 import {
   completeTransitives,
 } from '../../main/ts/complete/tree-complete.ts'
@@ -329,6 +330,20 @@ describe('complete/constraints — selectConstrained directly', () => {
     const sel = await selectConstrained(registry, 'nope', '^1.0.0', [engines({ node: '>=18' })], 'reject')
     expect(sel.selected).toBeUndefined()
     expect(sel.rejected).toEqual([])
+  })
+
+  it('lets a typed refusal from a condition through with its code', async () => {
+    const unavailable = new LockfileError({ code: 'REGISTRY_UNAVAILABLE', message: 'registry answered 503' })
+    const failing: Condition = { kind: 'custom', cost: 1, evaluate: async () => { throw unavailable } } as Condition
+    await expect(selectConstrained(registry, 'bar', '^1.0.0', [failing], 'reject')).rejects.toBe(unavailable)
+  })
+
+  it('names a condition that throws anything else and keeps the original as cause', async () => {
+    const broken = new TypeError('x is undefined')
+    const failing: Condition = { kind: 'custom', cost: 1, evaluate: async () => { throw broken } } as Condition
+    const error = await selectConstrained(registry, 'bar', '^1.0.0', [failing], 'reject').catch((caught: unknown) => caught)
+    expect((error as Error).message).toContain("completion constraint 'custom' threw for bar@")
+    expect((error as Error).cause).toBe(broken)
   })
 
   it('is deterministic across runs', async () => {

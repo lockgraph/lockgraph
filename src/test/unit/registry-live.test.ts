@@ -6,7 +6,7 @@
 // (exact / dist-tag / range / unresolved / unknown package).
 
 import { describe, expect, it, vi } from 'vitest'
-import { liveRegistry, type LiveRegistryDirectOptions } from '../../main/ts/index.ts'
+import { LockfileError, liveRegistry, type LiveRegistryDirectOptions } from '../../main/ts/index.ts'
 import {
   canonicalDigest,
   emitSri,
@@ -111,6 +111,50 @@ describe('registry/live — packument()', () => {
 
     await expect(reg.packument('lodash')).rejects.toThrow(/500/)
     await expect(reg.packument('lodash')).rejects.toThrow(/lodash/)
+  })
+
+  it('refuses an error status as REGISTRY_UNAVAILABLE with the status, URL and package', async () => {
+    const spy = vi.fn(async () => mockResponse({ status: 503 }))
+    const reg = liveRegistry(buildOpts(spy as unknown as typeof fetch))
+
+    const error = await reg.packument('lodash').catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(LockfileError)
+    expect(error).toMatchObject({
+      code: 'REGISTRY_UNAVAILABLE',
+      diagnostics: [expect.objectContaining({
+        code: 'REGISTRY_UNAVAILABLE',
+        subject: 'lodash',
+        data: expect.objectContaining({ operation: 'packument', status: 503 }),
+      })],
+    })
+  })
+
+  it('refuses an unreachable registry as REGISTRY_UNAVAILABLE and keeps the network error as cause', async () => {
+    const network = new TypeError('fetch failed')
+    const spy = vi.fn(async () => { throw network })
+    const reg = liveRegistry(buildOpts(spy as unknown as typeof fetch))
+
+    const error = await reg.packument('lodash').catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ code: 'REGISTRY_UNAVAILABLE', cause: network })
+    expect((error as Error).message).toContain('could not be reached (fetch failed)')
+  })
+
+  it('masks userinfo in the registry URL it reports', async () => {
+    const spy = vi.fn(async () => mockResponse({ status: 500 }))
+    const reg = liveRegistry({ url: 'https://user:s3cret@reg.example.com', fetch: spy as unknown as typeof fetch })
+
+    const error = await reg.packument('lodash').catch((caught: unknown) => caught) as LockfileError
+    expect(error.message).not.toContain('s3cret')
+    expect(JSON.stringify(error.diagnostics)).not.toContain('s3cret')
+    expect(error.message).toContain('https://***@reg.example.com/lodash')
+  })
+
+  it('lets a rejection from the caller\'s scheduler through unchanged', async () => {
+    const aborted = new Error('queue cleared')
+    const spy = vi.fn(async () => mockResponse({ body: LODASH_BODY }))
+    const reg = liveRegistry({ ...buildOpts(spy as unknown as typeof fetch), limit: async () => { throw aborted } })
+
+    await expect(reg.packument('lodash')).rejects.toBe(aborted)
   })
 
   it('encodes scoped package names (@scope/pkg → @scope%2Fpkg)', async () => {
@@ -250,6 +294,7 @@ describe('registry/live — option handling', () => {
   })
 
   it('throws at construction when opts.fetch is supplied but not a function', () => {
+    expect(() => liveRegistry({ fetch: 123 as unknown as typeof fetch })).toThrow(TypeError)
     expect(() => liveRegistry({ fetch: 123 as unknown as typeof fetch })).toThrow(/fetch/)
   })
 })

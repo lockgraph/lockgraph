@@ -23,6 +23,7 @@
 // reads no `HTTP_PROXY` env below Node 24.
 
 import semver from 'semver'
+import { LockfileError } from '../api/errors.ts'
 import { fetch as nodeFetchNative } from 'node-fetch-native'
 import { parseSri, isEmptyIntegrity, mergeIntegrity, emptyIntegrity } from '../recipe/integrity.ts'
 import {
@@ -156,7 +157,7 @@ export function liveRegistry(
   }
   const fetchImpl = opts.fetch ?? (nodeFetchNative as typeof fetch)
   if (typeof fetchImpl !== 'function') {
-    throw new Error('liveRegistry: opts.fetch is not a function')
+    throw new TypeError('liveRegistry: opts.fetch is not a function')
   }
   // Every registry call runs through the caller's scheduler (pool / rate-limit /
   // debounce). Unset ⇒ identity (immediate). Also surfaced on the adapter below.
@@ -169,6 +170,61 @@ export function liveRegistry(
     fetchImpl,
     limit,
   )
+}
+
+// === REQUEST FAILURES ========================================================
+
+type RegistryOperation = 'packument' | 'audit'
+
+/**
+ * A registry the caller pointed us at answered with an error status, or could not
+ * be reached at all. Either way the operation cannot proceed on evidence it was
+ * told to use, so it refuses with a typed error instead of a bare `Error`: the
+ * caller can tell an unavailable or unauthorized registry from a library bug.
+ * A 404 is not a failure; it means the package does not exist.
+ */
+function registryRequestFailed(
+  operation: RegistryOperation,
+  subject: string,
+  url: string,
+  failure: Readonly<{ status: number }> | Readonly<{ cause: unknown }>,
+): LockfileError {
+  const reason = 'status' in failure
+    ? `answered ${failure.status}`
+    : `could not be reached (${failure.cause instanceof Error ? failure.cause.message : String(failure.cause)})`
+  // Credentials travel in headers; a registry URL configured with userinfo
+  // (`https://user:token@host/`) must still not reach a message or diagnostic.
+  const shown = url.replace(/^([a-z][a-z\d+.-]*:\/\/)[^/@]*@/iu, '$1***@')
+  const message = `liveRegistry: ${operation} request to ${shown} ${reason}`
+  return new LockfileError({
+    code: 'REGISTRY_UNAVAILABLE',
+    message,
+    ...('cause' in failure ? { cause: failure.cause } : {}),
+    diagnostics: [{
+      code: 'REGISTRY_UNAVAILABLE',
+      severity: 'error',
+      subject,
+      message,
+      data: { operation, url: shown, ...('status' in failure ? { status: failure.status } : {}) },
+    }],
+  })
+}
+
+// Wraps the transport call only, inside the caller's scheduler: a rejection from
+// the scheduler itself (a cleared queue, an abort) is the caller's, not the
+// registry's, and propagates unchanged.
+async function registryRequest(
+  operation: RegistryOperation,
+  subject: string,
+  url: string,
+  send: () => Promise<Response>,
+): Promise<Response> {
+  try {
+    return await send()
+  } catch (cause) {
+    if (cause instanceof LockfileError) throw cause
+    throw registryRequestFailed(operation, subject, url, { cause })
+  }
 }
 
 // === ENDPOINT-BOUND CLIENT ==================================================
@@ -204,11 +260,9 @@ function endpointBoundRegistryClient(
         accept: INSTALL_ACCEPT,
       })
 
-      const response = await limit(() => fetchImpl(url, { headers }))
+      const response = await limit(() => registryRequest('packument', name, url, () => fetchImpl(url, { headers })))
       if (response.status === 404) return undefined
-      if (!response.ok) {
-        throw new Error(`liveRegistry: ${response.status} ${url}`)
-      }
+      if (!response.ok) throw registryRequestFailed('packument', name, url, { status: response.status })
 
       const body = await response.json()
       return normalizePackument(name, body)
@@ -266,8 +320,9 @@ function endpointBoundRegistryClient(
         // `redirect: 'manual'` → a 3xx surfaces as a non-ok response and throws below,
         // rather than re-POSTing the package list to a redirect target (credential
         // attachment invariant: "advisory POST rejects on >=300").
-        const response = await limit(() => fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(batch), redirect: 'manual' }))
-        if (!response.ok) throw new Error(`liveRegistry.audit: ${response.status} ${url}`)
+        const subject = Object.keys(batch).join(', ')
+        const response = await limit(() => registryRequest('audit', subject, url, () => fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(batch), redirect: 'manual' })))
+        if (!response.ok) throw registryRequestFailed('audit', subject, url, { status: response.status })
         const body = (await response.json()) as Record<string, unknown>
         for (const [name, advisories] of Object.entries(body)) {
           (out[name] ??= []).push(...(Array.isArray(advisories) ? (advisories as RawAdvisory[]) : []))

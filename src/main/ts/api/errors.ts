@@ -14,6 +14,7 @@ export type LockfileErrorCode =
   | 'ENRICH_REQUIRED'
   | 'MISSING_REQUIRED_FIELD'
   | 'INVARIANT_VIOLATION'
+  | 'REGISTRY_UNAVAILABLE'
 
 export type ProjectionLossClass =
   | 'enrichable'
@@ -59,6 +60,10 @@ export class LockfileError extends Error {
 
   constructor(init: LockfileErrorInit) {
     super(init.message ?? init.code, init.cause !== undefined ? { cause: init.cause } : undefined)
+    // Runtimes before Node 16.9 ignore the `cause` option; the floor is 14.18.
+    if (init.cause !== undefined && !('cause' in this)) {
+      Object.defineProperty(this, 'cause', { value: init.cause, writable: true, configurable: true })
+    }
     this.name = 'LockfileError'
     this.code = init.code
     this.diagnostics = Object.freeze([...(init.diagnostics ?? [])])
