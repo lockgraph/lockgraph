@@ -148,6 +148,8 @@ export function emitYaml(
       }
     } else if (typeof value === 'boolean') {
       lines.push(`${emitScalarKey(key)}: ${value}`)
+    } else if (typeof value === 'string' && value.includes('\n')) {
+      lines.push(`${emitScalarKey(key)}: ${blockLiteralHeader(value)}`, ...blockLiteralLines(value, '  '))
     } else {
       lines.push(`${emitScalarKey(key)}: ${emitScalar(value)}`)
     }
@@ -228,18 +230,82 @@ function readMapEntry(reader: YamlReader, baseIndent: number, content: string, o
     out[key] = peekIsBlockSequence(reader, baseIndent)
       ? readBlockSequence(reader, baseIndent)
       : readBlockMap(reader, baseIndent + 2)
-  } else if (restValue === '|' || restValue === '>') {
-    while (reader.pos < reader.lines.length) {
-      const next = reader.lines[reader.pos]
-      if (next === undefined) break
-      const ind = leadingSpaces(next)
-      if (next.trim().length > 0 && ind <= baseIndent) break
-      reader.pos++
-    }
-    out[key] = ''
+  } else if (BLOCK_SCALAR_HEADER_RE.test(restValue)) {
+    out[key] = readBlockScalar(reader, baseIndent, restValue)
   } else {
     out[key] = parseInlineValue(restValue)
   }
+}
+
+/**
+ * A YAML 1.2 block scalar header: `|` (literal) or `>` (folded), with an optional
+ * chomping indicator (`-` strip, `+` keep) and an optional indentation digit, in
+ * either order. pnpm writes a multi-line string this way (`deprecated: |-`, e.g.
+ * the Q library's two-paragraph deprecation notice).
+ */
+const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[-+][1-9]?|[1-9][-+]?)?$/
+
+/**
+ * Read the content lines of a block scalar whose `<key>: <header>` line is
+ * consumed. Content is every following line that is blank or indented deeper
+ * than the key; its indentation is the first non-blank line's, unless the header
+ * states it. Literal content keeps its line breaks; folded content joins lines of
+ * equal indentation with a space. Chomping then strips all trailing line breaks
+ * (`-`), keeps them (`+`), or keeps exactly one (default).
+ */
+function readBlockScalar(reader: YamlReader, baseIndent: number, header: string): string {
+  const folded = header.startsWith('>')
+  const chomp = header.includes('-') ? 'strip' : header.includes('+') ? 'keep' : 'clip'
+  const digit = /[1-9]/.exec(header)?.[0]
+  const raw: string[] = []
+  while (reader.pos < reader.lines.length) {
+    const next = reader.lines[reader.pos]!
+    if (next.trim().length > 0 && leadingSpaces(next) <= baseIndent) break
+    raw.push(next)
+    reader.pos++
+  }
+  // `input.split('\n')` leaves an empty last element after the final newline; it
+  // is the document's end, not a blank content line.
+  if (reader.pos === reader.lines.length && raw.length > 0 && raw[raw.length - 1] === '') raw.pop()
+  const firstContent = raw.find(line => line.trim().length > 0)
+  const contentIndent = digit !== undefined
+    ? baseIndent + Number(digit)
+    : firstContent === undefined ? baseIndent + 2 : leadingSpaces(firstContent)
+  const lines = raw.map(line => (line.trim().length === 0 && line.length <= contentIndent ? '' : line.slice(contentIndent)))
+  let trailing = 0
+  while (trailing < lines.length && lines[lines.length - 1 - trailing] === '') trailing++
+  const body = lines.slice(0, lines.length - trailing)
+  // A blank line read past the end of the scalar belongs to the document, not to
+  // the content, so it is handed back to the reader.
+  let text = folded ? foldLines(body) : body.join('\n')
+  if (body.length === 0) return chomp === 'keep' ? '\n'.repeat(trailing) : ''
+  if (chomp === 'clip') text += '\n'
+  else if (chomp === 'keep') text += '\n'.repeat(trailing + 1)
+  if (chomp !== 'keep') reader.pos -= trailing
+  return text
+}
+
+/**
+ * YAML folding of block content (no leading or trailing empty lines). Between two
+ * content lines, a lone line break becomes a space, and a run of `n` empty lines
+ * becomes `n` line breaks; a "more-indented" line on either side keeps every break.
+ */
+function foldLines(lines: string[]): string {
+  let out = lines[0] ?? ''
+  let i = 1
+  while (i < lines.length) {
+    let empties = 0
+    while (lines[i + empties] === '') empties++
+    const previous = lines[i - 1]!
+    const next = lines[i + empties]!
+    const verbatim = previous.startsWith(' ') || next.startsWith(' ')
+    out += empties === 0
+      ? (verbatim ? '\n' : ' ')
+      : '\n'.repeat(verbatim ? empties + 1 : empties)
+    out += next
+    i += empties + 1
+  }
+  return out
 }
 
 /**
@@ -376,7 +442,12 @@ function unquoteKey(raw: string): string {
     return raw.slice(1, -1).replace(/''/g, "'")
   }
   if (raw.length >= 2 && raw[0] === '"' && raw[raw.length - 1] === '"') {
-    return raw.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+    // A double-quoted YAML scalar uses JSON's escapes for everything pnpm writes
+    // (`\t`, `\n`, `\"`, `\\`, `\uXXXX`); fall back to the two literal escapes for
+    // anything JSON refuses.
+    try { return JSON.parse(raw) as string } catch {
+      return raw.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+    }
   }
   return raw
 }
@@ -573,9 +644,32 @@ function emitBlockMapEntry(
     }
   } else if (typeof value === 'boolean') {
     lines.push(`${indent}${emittedKey}: ${value}`)
+  } else if (typeof value === 'string' && value.includes('\n')) {
+    lines.push(`${indent}${emittedKey}: ${blockLiteralHeader(value)}`, ...blockLiteralLines(value, `${indent}  `))
   } else {
     lines.push(`${indent}${emittedKey}: ${emitScalar(value)}`)
   }
+}
+
+/**
+ * pnpm writes a multi-line string as a YAML literal block, the way its js-yaml
+ * dumper does (`deprecated: |-` and the message two spaces deeper than the key).
+ * Chomping keeps the trailing line breaks exact: `-` for none, nothing for one,
+ * `+` for more. An indentation digit is needed when the first line itself starts
+ * with a space, since the reader would otherwise take that space as indentation.
+ */
+function blockLiteralHeader(value: string): string {
+  const trailing = /\n*$/.exec(value)![0].length
+  const chomp = trailing === 0 ? '-' : trailing === 1 ? '' : '+'
+  return `|${value.startsWith(' ') ? '2' : ''}${chomp}`
+}
+
+function blockLiteralLines(value: string, contentIndent: string): string[] {
+  const trailing = /\n*$/.exec(value)![0].length
+  const body = trailing === 0 ? value : value.slice(0, value.length - trailing)
+  const lines = body.split('\n')
+  if (trailing > 1) lines.push(...Array.from({ length: trailing - 1 }, () => ''))
+  return lines.map(line => (line === '' ? '' : `${contentIndent}${line}`))
 }
 
 /**
@@ -618,10 +712,10 @@ function emitFlowMap(obj: YamlMap): string {
     if (isFlowMap(value)) v = emitFlowMap(value.entries)
     else if (isQuotedScalar(value)) v = emitQuoted(value.value)
     else if (typeof value === 'boolean') v = String(value)
-    else if (typeof value === 'string') v = emitScalar(value)
+    else if (typeof value === 'string') v = emitScalar(value, 'flow')
     else if (isPlainObject(value)) v = emitFlowMap(value as YamlMap)
-    else if (Array.isArray(value)) v = `[${(value as unknown[]).map(item => emitScalar(item)).join(', ')}]`
-    else v = emitScalar(value)
+    else if (Array.isArray(value)) v = `[${(value as unknown[]).map(item => emitScalar(item, 'flow')).join(', ')}]`
+    else v = emitScalar(value, 'flow')
     parts.push(`${k}: ${v}`)
   }
   return `{${parts.join(', ')}}`
@@ -655,12 +749,34 @@ export function isNumericScalarText(value: string): boolean {
   return NUMERIC_SCALAR_RE.test(value)
 }
 
-function emitScalar(value: unknown): string {
+// The js-yaml core schema (YAML 1.2, which pnpm's dumper uses with
+// `noCompatMode`) reads these plain spellings as numbers or null, so the dumper
+// quotes a string that looks like one: `0x1F` would read back as 31, `1e3` as 1000,
+// `.inf` as Infinity. YAML 1.1 words (`yes`, `on`) stay plain.
+const YAML_INT_RE = /^[-+]?(?:0b[01_]+|0x[0-9a-fA-F_]+|0o[0-7_]+|[0-9][0-9_]*)$/
+const YAML_FLOAT_RE = /^(?:[-+]?(?:[0-9][0-9_]*)(?:\.[0-9_]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9_]+(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/
+function resolvesAsNonString(value: string): boolean {
+  return (YAML_INT_RE.test(value) && !value.endsWith('_')) || (YAML_FLOAT_RE.test(value) && !value.endsWith('_'))
+}
+
+function emitScalar(value: unknown, context: 'block' | 'flow' = 'block'): string {
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (typeof value !== 'string') return emitScalar(String(value))
-  if (isNumericScalarText(value)) return `'${value}'`
+  if (typeof value !== 'string') return emitScalar(String(value), context)
+  // A line break cannot stay in a single-quoted scalar without folding, and a
+  // literal block is only legal in block context (see `blockLiteralLines`).
+  if (value.includes('\n')) return JSON.stringify(value)
+  if (isNumericScalarText(value) || resolvesAsNonString(value)) return `'${value}'`
   if (value === '') return "''"
   if (/^(true|false|null|~)$/i.test(value)) return `'${value}'`
+  // js-yaml double-quotes a scalar holding a tab or another control character.
+  if (/[\t\x00-\x08\x0b-\x1f\x7f]/.test(value)) return JSON.stringify(value)
+  // js-yaml, which writes pnpm's lock, keeps a scalar plain only when YAML can read
+  // it back unchanged: no leading quote or `=` (`'github' has been renamed…` would
+  // read as a quoted word followed by garbage), no surrounding whitespace, no
+  // trailing `:`, and inside a flow map no flow indicator (`${REGISTRY}` in
+  // `{tarball: …}` breaks the map).
+  if (/^['"=\s]/.test(value) || /[\s:]$/.test(value)) return `'${value.replace(/'/g, "''")}'`
+  if (context === 'flow' && /[,[\]{}]/.test(value)) return `'${value.replace(/'/g, "''")}'`
   // `@` and `` ` `` are YAML reserved indicators — a plain scalar may not start
   // with them, so pnpm quotes e.g. `'@vitejs/x@file:…'`. Match that (leaving them
   // unquoted risks a strict-parser rejection and always breaks byte-identity).

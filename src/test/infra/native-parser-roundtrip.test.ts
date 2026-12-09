@@ -104,4 +104,43 @@ describe('infra: native parser round trip — pinned shapes', () => {
 
     expect(output).toBe(lock)
   })
+
+  // The Q library's deprecation notice spans two paragraphs. pnpm writes it as a
+  // `|-` literal block; 0.9.3 read it back as the string `|-` and wrote that.
+  it('keeps a multi-line pnpm deprecation notice', () => {
+    const angular = readFileSync(resolve(fixturesRoot, 'real-world/angular-angular-main-45e8fb5/pnpm-lock.yaml'), 'utf8')
+    const notice = (nativeReader('pnpm-v9')!.read(angular) as { packages: Record<string, { deprecated?: string }> })
+      .packages['q@1.4.1']!.deprecated!
+    expect(notice).toContain('\n\n')
+
+    const output = stringify(parse(angular, 'pnpm-v9'), 'pnpm-v9', { strict: false })
+
+    const replayed = (nativeReader('pnpm-v9')!.read(output) as { packages: Record<string, { deprecated?: string }> })
+      .packages['q@1.4.1']!.deprecated
+    expect(replayed).toBe(notice)
+  })
+
+  // npm stores the same notice as a JSON string with real line breaks; converted to
+  // pnpm it must become a literal block, not raw lines pnpm cannot read.
+  it('writes a multi-line npm deprecation notice as a block pnpm reads', () => {
+    const notice = 'You or someone you depend on is using Q.\n\n(For a CapTP with native promises, see @endo/eventual-send)'
+    const lock = `${JSON.stringify({
+      name: 'q-notice', version: '1.0.0', lockfileVersion: 3, requires: true,
+      packages: {
+        '': { name: 'q-notice', version: '1.0.0', dependencies: { q: '1.4.1' } },
+        'node_modules/q': {
+          version: '1.4.1',
+          resolved: 'https://registry.npmjs.org/q/-/q-1.4.1.tgz',
+          integrity: 'sha512-/CdEdaw49VZVmyIDGUQKDDT53c7qBkO6g5CefWz91Ae+l4+cRtcDYwMTXh6me4O8TMldeGHG3N2Bl84V78Ywbg==',
+          deprecated: notice,
+          engines: { node: '>=0.6.0', teleport: '>=0.2.0' },
+        },
+      },
+    }, null, 2)}\n`
+
+    const output = stringify(parse(lock, 'npm-3'), 'pnpm-v9', { strict: false })
+
+    const read = nativeReader('pnpm-v9')!.read(output) as { packages: Record<string, { deprecated?: string }> }
+    expect(read.packages['q@1.4.1']!.deprecated).toBe(notice)
+  })
 })

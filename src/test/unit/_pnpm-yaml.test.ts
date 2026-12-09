@@ -8,16 +8,31 @@ import {
 } from '../../main/ts/formats/_pnpm-yaml.ts'
 
 describe('readYaml', () => {
-  it('reads a block scalar (`key: |`) as an empty string and skips its body lines', () => {
-    // The literal-block body is consumed but not preserved — the value collapses to ''.
+  it('reads a literal block scalar (`key: |`) with its lines and one final line break', () => {
     const y = readYaml('key: |\n  line one\n  line two\nother: 5\n')
     // A bare decimal token is a YAML number; only a quoted one is a string.
-    expect(y).toEqual({ key: '', other: 5 })
+    expect(y).toEqual({ key: 'line one\nline two\n', other: 5 })
   })
 
-  it('reads a folded block scalar (`key: >`) the same way (empty string, body skipped)', () => {
-    const y = readYaml('folded: >\n  wrapped text here\nnext: tail\n')
-    expect(y).toEqual({ folded: '', next: 'tail' })
+  // pnpm writes the Q library's two-paragraph deprecation notice this way
+  // (angular/angular@45e8fb5); 0.9.3 read it back as the string `|-`.
+  it('reads a stripped literal block (`key: |-`) with an empty line inside it', () => {
+    const y = readYaml('packages:\n\n  q@1.4.1:\n    deprecated: |-\n      first paragraph\n\n      (second)\n\n  qjobs@1.2.0: {}\n')
+    expect(y).toEqual({ packages: { 'q@1.4.1': { deprecated: 'first paragraph\n\n(second)' }, 'qjobs@1.2.0': {} } })
+  })
+
+  it('reads keep chomping and an indentation indicator', () => {
+    expect(readYaml('k: |+\n  text\n\nnext: x\n')).toEqual({ k: 'text\n\n', next: 'x' })
+    expect(readYaml('k: |2-\n   leading space\n  next\n')).toEqual({ k: ' leading space\nnext' })
+  })
+
+  it('reads a folded block scalar (`key: >`), joining lines and keeping paragraph breaks', () => {
+    const y = readYaml('folded: >-\n  wrapped\n  text\n\n  next paragraph\nnext: tail\n')
+    expect(y).toEqual({ folded: 'wrapped text\nnext paragraph', next: 'tail' })
+  })
+
+  it('decodes JSON escapes in a double-quoted scalar', () => {
+    expect(readYaml('k: "a\\tb"\n')).toEqual({ k: 'a\tb' })
   })
 
   it('strips a trailing ` # comment` from an inline scalar value', () => {

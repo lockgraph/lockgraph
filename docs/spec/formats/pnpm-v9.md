@@ -311,6 +311,25 @@ writes it in neither section, matching its absence from a 65-lock v9 corpus.
 The adapter therefore does not synthesize the older inline carrier when
 emitting this generation.
 
+- **Scalars are spelled the way pnpm's own dumper spells them.** pnpm writes the
+  lock with its bundled js-yaml (`dump(lockfile, { blankLines: true, lineWidth:
+  -1, noCompatMode: true, noRefs: true, sortKeys: false })`), and the codec
+  follows that writer's rules: a value stays plain only if YAML reads it back
+  unchanged, so a leading quote, `=`, YAML indicator or whitespace, a trailing
+  `:` or whitespace, and inside a flow map (`resolution: {…}`) any of `,[]{}`
+  force single quotes; a string the YAML 1.2 core schema would read as a number
+  or null (`0x1F`, `1e3`, `.inf`) is quoted; a tab or control character is
+  double-quoted. A multi-line string is a **literal block** with exact chomping:
+  `|-` with no trailing line break, `|` with one, `|+` with more, and an
+  indentation digit when the first line starts with a space. pnpm writes the Q
+  library's two-paragraph deprecation notice as `deprecated: |-`.
+
+  > **Measured** · pnpm 10.34.9's dumper, loaded from the vendored binary,
+  > 2026-12-07 · 44 adversarial values spell identically, nested and at top level,
+  > and every flow-map value reads back exactly. lockgraph ≤ 0.9.3 read a `|-`
+  > block as the string `|-` (angular/angular@45e8fb5 `q@1.4.1`, and six corpus
+  > locks), wrote an npm multi-line notice as raw lines pnpm cannot read (nine
+  > corpus locks), and wrote `'github' has been renamed…` and `${REGISTRY}/…` bare.
 - A quoted decimal scalar is a **string** and a bare one is a **number**; the
   codec preserves that distinction in every scalar context, including keys.
   A dependency range that looks numeric (`'8'`) must stay quoted or a frozen

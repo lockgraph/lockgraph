@@ -46,8 +46,11 @@ module.exports = function pnpmYamlLoad(alias) {
   const yaml = globalThis.__lockgraphPnpmYaml
   delete globalThis.__lockgraphPnpmYaml
   const load = yaml?.load ?? yaml?.default?.load
+  const dump = yaml?.dump ?? yaml?.default?.dump
   if (typeof load !== 'function') throw new Error(`${alias}: yaml module has no load`)
-  const result = { load: text => load(text), factory, version: require(path.join(path.dirname(bin), '../package.json')).version }
+  // `dump` is the same module's writer, which pnpm calls with LOCKFILE_YAML_FORMAT
+  // to write `pnpm-lock.yaml`: an oracle for how pnpm spells a scalar.
+  const result = { load: text => load(text), dump, factory, version: require(path.join(path.dirname(bin), '../package.json')).version }
   cache.set(alias, result)
   return result
 }
