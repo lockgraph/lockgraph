@@ -97,6 +97,21 @@ as `@foo`, empty names, and trailing-`@` descriptors remain parse errors.
 The model is the shared [`_common.md` §3 integrity model](./_common.md#3-integrity-model);
 this is only how yarn-classic *carries* it.
 
+An `integrity` value that parses to no hash (a SHA-512 whose base64 decodes to 63 or
+65 bytes) is still the entry's checksum line, and it is kept: a yarn-classic emit
+writes it back verbatim, and the entry keeps its `resolved` line, whose `#<sha1>` is
+yarn's other checksum. `YARN_CLASSIC_INVALID_INTEGRITY` still warns, and a target
+that cannot hold the raw value drops it.
+
+> **Measured** · Yarn 1.22.22 · 2026-12-07 · against a local registry, an entry whose
+> SHA-512 decodes to 65 bytes fails both `install --frozen-lockfile` and a plain
+> install (`Incorrect integrity when fetching from the cache`), and the plain install
+> leaves the lock unchanged; the same entry with no `integrity` installs, unverified,
+> under both, and yarn never writes the field back. lockgraph ≤ 0.9.3 dropped the
+> value and the entry's `resolved` line, turning a refused install into an
+> unchecked one (three fixtures: `detect/yarn-classic-headerless`, and the
+> `hahazexia-scan2findimgs` and `magento-pwa-studio` local-dependency reductions).
+
 - **`integrity` field (SRI, `origin: 'sri'`).** Each entry's `integrity`
   value is a Subresource-Integrity string parsed with `parseSri(…, 'sri')`.
   Modern locks carry `sha512-<base64>`; older locks carry `sha1-<base64>`.

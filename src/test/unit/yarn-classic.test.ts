@@ -543,6 +543,56 @@ describe('yarn-classic — parse fixtures', () => {
 })
 
 describe('yarn-classic — stringify', () => {
+  // A SHA-512 whose base64 decodes to 63 or 65 bytes parses to no hash. yarn 1.22.22
+  // refuses to install such an entry (`Incorrect integrity when fetching from the
+  // cache`) and never repairs it, while an entry with no integrity installs
+  // unverified. 0.9.3 dropped the value AND the `resolved` line, whose `#<sha1>` is
+  // yarn's other checksum, turning a refused install into an unchecked one.
+  it.each([
+    ['real-world/hahazexia-scan2findimgs-localdep/yarn.lock', 'sharp@^0.32.0:'],
+    ['real-world/magento-pwa-studio-localdep/yarn.lock', 'regenerator-runtime@^0.13.4:'],
+  ])('%s replays a malformed integrity verbatim, with its resolved line', (name, header) => {
+    const lock = readFileSync(resolve(here, '../resources/fixtures', name), 'utf8')
+    const entry = lock.slice(lock.indexOf(`\n${header}\n`) + 1).split('\n\n')[0]!
+    expect(entry).toMatch(/^ {2}integrity sha512-\S+$/m)
+    expect(entry).toMatch(/^ {2}resolved "\S+#[0-9a-f]{40}"$/m)
+
+    const output = stringify(parse(lock))
+
+    expect(output).toBe(lock)
+  })
+
+  it('keeps a malformed integrity in the headerless lock it recovers', () => {
+    const lock = readFileSync(resolve(here, '../resources/fixtures', 'detect/yarn-classic-headerless/yarn.lock'), 'utf8')
+    const lines = ['  resolved "https://registry.yarnpkg.com/lodash/-/lodash-4.17.21.tgz#679591c564c3bffaae8454cf0b3df370c3d6911c"',
+      '  integrity sha512-v2kDEe57lecTulaDIuNTPy3Ry4gLGJ6Z1O3vE1krgXZNrsQ+LFTGHVxVjcXPs17LhbZVGedAJv8XZ1tvj5FvK/g==']
+
+    const output = stringify(parse(lock))
+
+    for (const line of lines) expect(output).toContain(`\n${line}\n`)
+  })
+
+  it('does not carry a malformed integrity onto a bumped version', async () => {
+    const lock = readFileSync(resolve(here, '../resources/fixtures', 'real-world/magento-pwa-studio-localdep/yarn.lock'), 'utf8')
+    const registry = {
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async packument() { return undefined },
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async resolve(name: string) {
+        return { name, version: '0.13.12', tarball: 'https://registry.npmjs.org/regenerator-runtime/-/regenerator-runtime-0.13.12.tgz',
+          integrity: sri('sha512-' + Buffer.alloc(64, 7).toString('base64')) }
+      },
+    }
+    const malformed = /^ {2}integrity (sha512-\S+)$/m.exec(lock.slice(lock.indexOf('\nregenerator-runtime@^0.13.4:\n')))![1]!
+
+    // The fixture locks 0.13.11; 0.13.12 is new bytes.
+    const bumped = await replaceVersion(parse(lock), { name: 'regenerator-runtime', fromRange: '^0.13.4' }, '0.13.12', { registry })
+
+    const output = stringify(bumped.graph)
+    expect(output).toContain('  version "0.13.12"')
+    expect(output).not.toContain(malformed)
+  })
+
   it.each(FIXTURES.filter(name => name !== 'yarn-crlf'))('roundtrips %s at Graph level', (fixtureName) => {
     const original = parseFixtureGraph(fixtureName)
     const emitted = stringify(original)

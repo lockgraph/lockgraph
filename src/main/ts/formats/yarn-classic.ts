@@ -162,6 +162,12 @@ interface YarnClassicSidecar {
    * ownership is decided at emit, so a pin survives prune and rekey without
    * bookkeeping. */
   rootResolutions?: Record<string, string>
+  /** Per-NodeId `integrity` value that parsed to no hash (a SHA-512 that decodes to
+   * 65 bytes, say), kept as written. yarn 1.22.22 refuses to install such an entry
+   * (`Incorrect integrity when fetching from the cache`) and never repairs it, while
+   * an entry WITHOUT integrity installs unverified, so dropping it would turn a
+   * refused install into an unchecked one. Same-format emit writes it back. */
+  verbatimIntegrity?: Map<string, string>
   /** Per-NodeId verbatim unknown entry-field lines (see YarnClassicEntry.extras),
    *  for round-trip re-emit. */
   entryExtras?: Map<string, string[]>
@@ -237,6 +243,7 @@ interface ClassicParseContext {
   sidecar: Map<string, string[]>
   entryGroups: Map<string, string[][]>
   entryExtras: Map<string, string[]>
+  verbatimIntegrity: Map<string, string>
   unresolvedDeps: Map<string, UnresolvedDepRef[]>
   unknownFields: Set<string>
   entryNodes: Array<{ node: Node; entry: YarnClassicEntry }>
@@ -775,6 +782,7 @@ function createClassicParseContext(
     sidecar: new Map(),
     entryGroups: new Map(),
     entryExtras: new Map(),
+    verbatimIntegrity: new Map(),
     // F8 — Rung-4-dropped refs are re-emitted from the matching inner block.
     unresolvedDeps: new Map(),
     unknownFields: new Set(),
@@ -911,7 +919,20 @@ function recordClassicTarball(
   }
   const integrity = parseSri(entry.integrity, 'sri')
   if (isEmptyIntegrity(integrity)) {
-    context.diagnostics.push(invalidIntegrityDiagnostic('YARN_CLASSIC', node.id, entry.integrity))
+    // The value is not a hash lockgraph can model, but it is still the lock's
+    // checksum line: keep it verbatim for same-format emit, and keep the entry's
+    // resolution (its `#<sha1>` fragment is yarn's other checksum).
+    context.diagnostics.push({
+      ...invalidIntegrityDiagnostic('YARN_CLASSIC', node.id, entry.integrity),
+      message: `integrity ${JSON.stringify(entry.integrity)} has no parseable hash; carried verbatim in yarn-classic output, dropped elsewhere`,
+    })
+    context.verbatimIntegrity.set(node.id, entry.integrity)
+    if (canonicalResolution !== undefined) {
+      context.builder.setTarball(
+        { name: node.name, version: node.version, source: node.source },
+        { resolution: canonicalResolution, nativeResolution },
+      )
+    }
     return
   }
   const payload: { integrity: Integrity; resolution?: typeof canonicalResolution; nativeResolution?: string } = { integrity }
@@ -970,6 +991,8 @@ function sealClassicParse(context: ClassicParseContext): Graph {
       undefined,
       context.entryGroups,
       context.endsWithNewline ? undefined : false,
+      undefined,
+      context.verbatimIntegrity,
     )
     rememberSidecar(graph, parsedSidecar)
     return isEmptySidecar(parsedSidecar) ? graph : withSidecarPropagation(graph, parsedSidecar)
@@ -1044,6 +1067,17 @@ function remapSidecar(
   const unresolvedDeps = sidecar.unresolvedDeps !== undefined
     ? remap(sidecar.unresolvedDeps, (r: UnresolvedDepRef) => ({ ...r }))
     : undefined
+  // A verbatim integrity belongs to the bytes it was written for: an identity
+  // rename keeps it, a version bump (new bytes) does not.
+  let verbatimIntegrity: Map<string, string> | undefined
+  if (sidecar.verbatimIntegrity !== undefined) {
+    verbatimIntegrity = new Map()
+    for (const [oldId, value] of sidecar.verbatimIntegrity) {
+      if (bumpedNodes.has(oldId)) continue
+      const nextId = nextNodes.get(oldId)?.id ?? oldId
+      if (graph.getNode(nextId) !== undefined) verbatimIntegrity.set(nextId, value)
+    }
+  }
   return buildSidecar(
     entrySpecs,
     entryExtras,
@@ -1053,6 +1087,7 @@ function remapSidecar(
     entryGroups,
     sidecar.endsWithNewline,
     sidecar.rootResolutions,
+    verbatimIntegrity,
   )
 }
 
@@ -1797,7 +1832,7 @@ function appendClassicResolutionFields(
   const emitted = payload?.integrity !== undefined && native === undefined
     ? integrityBesideFragment(payload.integrity, resolved)
     : payload?.integrity
-  const integrity = emitted && emitSri(emitted)
+  const integrity = (emitted && emitSri(emitted)) || context.emitSidecar?.verbatimIntegrity?.get(node.id)
   if (integrity !== undefined && integrity !== '') {
     lines.push(`  integrity ${integrity.includes(' ') ? `"${integrity}"` : integrity}`)
   }
@@ -2645,6 +2680,10 @@ function pruneSidecar(sidecar: YarnClassicSidecar, graph: Graph): YarnClassicSid
       if (reachableIds.has(nodeId)) unresolvedDeps.set(nodeId, refs.map(r => ({ ...r })))
     }
   }
+  let verbatimIntegrity: Map<string, string> | undefined
+  if (sidecar.verbatimIntegrity !== undefined) {
+    verbatimIntegrity = new Map([...sidecar.verbatimIntegrity].filter(([nodeId]) => reachableIds.has(nodeId)))
+  }
   return buildSidecar(
     entrySpecs,
     entryExtras,
@@ -2654,6 +2693,7 @@ function pruneSidecar(sidecar: YarnClassicSidecar, graph: Graph): YarnClassicSid
     entryGroups,
     sidecar.endsWithNewline,
     sidecar.rootResolutions,
+    verbatimIntegrity,
   )
 }
 
@@ -2840,8 +2880,10 @@ function buildSidecar(
   entryGroups: Map<string, string[][]> | undefined = undefined,
   endsWithNewline: false | undefined = undefined,
   rootResolutions: Record<string, string> | undefined = undefined,
+  verbatimIntegrity: Map<string, string> | undefined = undefined,
 ): YarnClassicSidecar {
   const sidecar: YarnClassicSidecar = { entrySpecs }
+  if (verbatimIntegrity !== undefined && verbatimIntegrity.size > 0) sidecar.verbatimIntegrity = new Map(verbatimIntegrity)
   if (rootDescriptorsAnchored === true) sidecar.rootDescriptorsAnchored = true
   if (rootResolutions !== undefined && Object.keys(rootResolutions).length > 0) {
     sidecar.rootResolutions = { ...rootResolutions }
@@ -2865,6 +2907,7 @@ function isEmptySidecar(sidecar: YarnClassicSidecar): boolean {
     && (sidecar.globalDirectives?.length ?? 0) === 0
     && sidecar.rootDescriptorsAnchored !== true
     && Object.keys(sidecar.rootResolutions ?? {}).length === 0
+    && (sidecar.verbatimIntegrity?.size ?? 0) === 0
 }
 
 function parseGlobalDirective(line: string): YarnClassicGlobalDirective {
