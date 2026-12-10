@@ -1,6 +1,6 @@
 {
   "name": "lockgraph",
-  "version": "0.9.3",
+  "version": "0.10.0",
   "private": false,
   "description": "Universal lockfile model and converter for npm, yarn, pnpm, bun and deno",
   "type": "module",

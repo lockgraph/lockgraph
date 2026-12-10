@@ -1,3 +1,20 @@
+## [0.10.0](https://github.com/lockgraph/lockgraph/compare/v0.9.3...v0.10.0) (2026-12-10)
+
+### Fixes & improvements
+* docs(api): ship a doc comment on every public entry point ([3003d60](https://github.com/lockgraph/lockgraph/commit/3003d60cd6d26efdfadc10045800092319340dbe))
+* refactor(source): split the pnpm and yarn-classic source scanners into named steps ([f7c14fc](https://github.com/lockgraph/lockgraph/commit/f7c14fc77c25f30b9d4a65f8900b258565067734))
+* fix(formats): keep one dependency per name in every name-keyed target and name each dropped edge ([913fbd8](https://github.com/lockgraph/lockgraph/commit/913fbd82234b44d4fa86b30bd88c26b299505e17))
+* fix(yarn-berry): refuse a lock that is not SYML as PARSE_FAILED ([97260f0](https://github.com/lockgraph/lockgraph/commit/97260f020721b17413ef6acaa9646ddaa7ad56c5))
+* fix(yarn-berry): keep one entry per dependency name instead of refusing the conversion ([fd7cff1](https://github.com/lockgraph/lockgraph/commit/fd7cff18aa377828b00c987a043187c8ad929744))
+* fix(api): put a strict refusal's diagnostics on the thrown error ([4133a2a](https://github.com/lockgraph/lockgraph/commit/4133a2a062ba372587045a254229e81660e9c739))
+* fix(yarn-classic): keep an unparseable integrity and its resolved line verbatim ([e4cd6f0](https://github.com/lockgraph/lockgraph/commit/e4cd6f047c292bb4fa7610d3404bf86000bb986a))
+* fix(pnpm): read YAML block scalars and spell scalars as pnpm's dumper does ([16bf0a9](https://github.com/lockgraph/lockgraph/commit/16bf0a97c91a3b8dbad90cbbe6ff85ec98f31ba6))
+* fix(yarn-berry): write linkType hard for a file: directory ([804d354](https://github.com/lockgraph/lockgraph/commit/804d3541c4f5b0745d45f6f21c94adab9f22c38d))
+* fix(yarn-berry): quote a negated condition as yarn writes it ([528ba65](https://github.com/lockgraph/lockgraph/commit/528ba65be37e6634d44b8a5d3ad69721bb2730ae))
+
+### Features
+* feat(registry): refuse a failed registry request as REGISTRY_UNAVAILABLE ([2a6f8ac](https://github.com/lockgraph/lockgraph/commit/2a6f8accd82e0a3bc2d4f591b1efa81a1f149c5a))
+
 ## [0.9.3](https://github.com/lockgraph/lockgraph/compare/v0.9.2...v0.9.3) (2026-12-07)
 
 ### Fixes & improvements
