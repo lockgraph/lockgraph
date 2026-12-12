@@ -1,3 +1,8 @@
+## [0.10.1](https://github.com/lockgraph/lockgraph/compare/v0.10.0...v0.10.1) (2026-12-12)
+
+### Fixes & improvements
+* fix(api): refuse malformed arguments and unreadable locks with documented errors ([9b56ceb](https://github.com/lockgraph/lockgraph/commit/9b56ceb1241ab81af5f5acb3ec9833023e75c32f))
+
 ## [0.10.0](https://github.com/lockgraph/lockgraph/compare/v0.9.3...v0.10.0) (2026-12-10)
 
 ### Fixes & improvements
