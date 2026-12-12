@@ -536,3 +536,37 @@ describe('source locator operations', () => {
     }
   })
 })
+
+describe('overrideSource and assertSource on a lock that cannot be read', () => {
+  const rule = 'npm:*=https://mirror.example/npm/'
+  const truncated = '{"lockfileVersion": 3, "packages": {"node_modules/a": {"resolved": '
+  const conflicted = [
+    '{',
+    '  "lockfileVersion": 3,',
+    '<<<<<<< HEAD',
+    '  "packages": {}',
+    '=======',
+    '  "packages": {"": {}}',
+    '>>>>>>> feature',
+    '}',
+  ].join('\n')
+
+  it('refuses text that is not JSON as PARSE_FAILED with the syntax error as cause', () => {
+    for (const operation of [overrideSource, assertSource]) {
+      const error = (() => {
+        try { operation(truncated, rule, { format: 'npm-3' }) } catch (thrown) { return thrown }
+      })()
+      expect(error).toBeInstanceOf(LockfileError)
+      expect(error).toMatchObject({ code: 'PARSE_FAILED', message: expect.stringContaining('npm-3 lock could not be read') })
+      expect((error as LockfileError).cause).toBeInstanceOf(SyntaxError)
+    }
+  })
+
+  it('names unresolved git conflict markers', () => {
+    expect(() => overrideSource(conflicted, rule, { format: 'npm-3' }))
+      .toThrow(expect.objectContaining({
+        code: 'PARSE_FAILED',
+        message: expect.stringContaining('unresolved git conflict markers'),
+      }))
+  })
+})

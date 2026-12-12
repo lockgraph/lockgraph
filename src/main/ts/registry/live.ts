@@ -109,6 +109,53 @@ interface LegacyLiveRegistryOptions extends RegistryTransportOptions {
   readonly authHeader?: string
 }
 
+// The three option shapes are exclusive, and the public types say so. A field of
+// another shape would otherwise be dropped without a word: a `url` next to `cwd`
+// would leave the discovered registry in charge, and a dialect name without
+// `cwd` would fall through to the default registry. Such a call is refused as a
+// TypeError before anything is read or requested. A field set to `undefined` or
+// `null` counts as absent, so callers can forward optional values unchanged.
+const SHAPE_FIELDS = {
+  discovery: ['cwd', 'config', 'registry', 'env', 'home'],
+  config: ['config'],
+  direct: ['url', 'authHeader', 'auth'],
+} as const
+const TRANSPORT_FIELDS = ['fetch', 'limit'] as const
+
+function assertLiveRegistryShape(opts: unknown): void {
+  if (opts === null || typeof opts !== 'object') {
+    throw new TypeError('liveRegistry: options must be an object')
+  }
+  const given = Object.keys(opts).filter(key => (opts as Record<string, unknown>)[key] != null)
+  const value = (key: string): unknown => (opts as Record<string, unknown>)[key]
+  for (const key of TRANSPORT_FIELDS) {
+    if (given.includes(key) && typeof value(key) !== 'function') {
+      throw new TypeError(`liveRegistry: opts.${key} is not a function`)
+    }
+  }
+  const config = value('config')
+  const shape = given.includes('cwd')
+    ? 'discovery'
+    : typeof config === 'object' && config !== null
+      ? 'config'
+      : given.includes('config') || given.some(key => ['registry', 'env', 'home'].includes(key))
+        ? undefined
+        : 'direct'
+  if (shape === undefined) {
+    throw new TypeError('liveRegistry: config as a dialect name, registry, env and home need cwd to discover the configuration')
+  }
+  if (shape === 'discovery' && typeof value('cwd') !== 'string') {
+    throw new TypeError('liveRegistry: cwd must be a string')
+  }
+  const allowed: readonly string[] = SHAPE_FIELDS[shape]
+  const known: readonly string[] = Object.values(SHAPE_FIELDS).flat()
+  const foreign = given.filter(key => known.includes(key) && !allowed.includes(key))
+  if (foreign.length > 0) {
+    const anchor = shape === 'discovery' ? 'cwd' : shape === 'config' ? 'a config object' : 'url'
+    throw new TypeError(`liveRegistry: ${foreign.join(', ')} cannot be combined with ${anchor}; pick one option shape`)
+  }
+}
+
 /** A raw npm advisory object, passed through UNnormalized — audit semantics
  *  (severity, vulnerable ranges, fix selection) are the consumer's, not the
  *  lib's. Shape per the npm bulk-advisory endpoint. */
@@ -143,6 +190,7 @@ export function liveRegistry(opts?: LegacyLiveRegistryOptions): LiveRegistryAdap
 export function liveRegistry(
   opts: LiveRegistryOptions | LegacyLiveRegistryOptions = {},
 ): LiveRegistryAdapter {
+  assertLiveRegistryShape(opts)
   if ('cwd' in opts && typeof opts.cwd === 'string') {
     const { cwd, fetch, limit, config, registry, env, home } = opts
     return liveRegistryFromConfig(resolveRegistry(cwd, {
@@ -156,9 +204,6 @@ export function liveRegistry(
     return liveRegistryFromConfig(opts.config, opts.fetch, opts.limit)
   }
   const fetchImpl = opts.fetch ?? (nodeFetchNative as typeof fetch)
-  if (typeof fetchImpl !== 'function') {
-    throw new TypeError('liveRegistry: opts.fetch is not a function')
-  }
   // Every registry call runs through the caller's scheduler (pool / rate-limit /
   // debounce). Unset ⇒ identity (immediate). Also surfaced on the adapter below.
   const limit: Limiter = opts.limit ?? (task => task())

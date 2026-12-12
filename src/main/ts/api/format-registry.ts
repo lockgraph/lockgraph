@@ -4,7 +4,7 @@ import type {
   FormatId,
   StringifyOptions,
 } from './format-contract.ts'
-import { isDenoFormat } from './format-contract.ts'
+import { isDenoFormat, unknownFormatError } from './format-contract.ts'
 import { LockfileError } from './errors.ts'
 import {
   adapterStateSubjects as pnpmFlatAdapterStateSubjects,
@@ -383,10 +383,7 @@ function formatAdapter(format: FormatId): FormatAdapter {
   const runtimeFormat = format as string
   const adapter = (FORMAT_REGISTRY as Readonly<Record<string, FormatAdapter | undefined>>)[runtimeFormat]
   if (adapter !== undefined) return adapter
-  throw new LockfileError({
-    code: 'FORMAT_MISMATCH',
-    message: `unknown format id ${JSON.stringify(runtimeFormat)}`,
-  })
+  throw unknownFormatError(runtimeFormat)
 }
 
 /** Whether the graph identity still carries its source adapter's native replay state. */

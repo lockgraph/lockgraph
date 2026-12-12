@@ -172,6 +172,25 @@ describe('registry/config — resolveRegistry', () => {
   })
 })
 
+describe('resolveRegistry argument checks', () => {
+  it('refuses an unknown dialect as a TypeError naming the accepted ones', () => {
+    for (const config of ['npmx', 'constructor', 'toString', 7]) {
+      expect(() => resolveRegistry(mkdir({}), { config: config as Ecosystem }))
+        .toThrow(/config must be one of npm, pnpm, yarn-classic, yarn-berry, bun/)
+    }
+  })
+
+  it('refuses a non-string cwd and missing options', () => {
+    expect(() => resolveRegistry(undefined as never, { config: 'npm' })).toThrow(/cwd must be a string/)
+    expect(() => resolveRegistry(7 as never, { config: 'npm' })).toThrow(TypeError)
+    expect(() => resolveRegistry(mkdir({}), undefined as never)).toThrow(/options must be an object/)
+  })
+
+  it('keeps an empty cwd, which reads the process directory', () => {
+    expect(resolveRegistry('', { config: 'npm', env: {}, home: mkdir({}) }).registryFor('lodash')).toBe(DEFAULT_REGISTRY)
+  })
+})
+
 describe('registry/config — auth taxonomy (§2)', () => {
   it('binds endpoint auth while keeping artifact auth longest-prefix and route-scoped', () => {
     const c = resolve({

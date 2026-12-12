@@ -126,6 +126,13 @@ if (unlisted.length > 0 || notExported.length > 0) {
     `fix-dts: entry-point doc list differs from the runtime exports: unlisted [${unlisted}], not exported [${notExported}]`,
   )
 }
+// The `@see` links name the commit the package is built from, so a published
+// version links to the API reference it shipped with. CI builds the release
+// artifact at GITHUB_SHA, before the release step picks the version number, so
+// the commit is known and the version is not. Any other build links to master.
+const docsBase = 'https://github.com/lockgraph/lockgraph/blob/master/'
+const docsRevision = /^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA ?? '') ? process.env.GITHUB_SHA : 'master'
+const pinDocsLinks = doc => doc.split(docsBase).join(`https://github.com/lockgraph/lockgraph/blob/${docsRevision}/`)
 const commentedDist = mkdtempSync(join(tmpdir(), 'lockgraph-dts-'))
 const entryDocsByPath = new Map()
 try {
@@ -169,7 +176,7 @@ try {
       if (start < 0) {
         throw new Error(`fix-dts: ${rel}: entry point lacks a doc comment: ${match[0]}`)
       }
-      return `${above.slice(start).join('\n')}\n`
+      return pinDocsLinks(`${above.slice(start).join('\n')}\n`)
     })
     for (let index = targets.length - 1; index >= 0; index--) {
       const at = targets[index].index
@@ -182,7 +189,7 @@ try {
   rmSync(commentedDist, { recursive: true, force: true })
 }
 const entryDocCount = [...entryDocsByPath.values()].reduce((sum, docs) => sum + docs.length, 0)
-console.log(`fix-dts: documented ${runtimeExports.length} entry points with ${entryDocCount} doc comments`)
+console.log(`fix-dts: documented ${runtimeExports.length} entry points with ${entryDocCount} doc comments, linked at ${docsRevision}`)
 
 const expectedByPath = new Map()
 for (const [rel, docs] of entryDocsByPath) expectedByPath.set(rel, [...docs])

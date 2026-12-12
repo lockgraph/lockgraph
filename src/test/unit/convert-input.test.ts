@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   check,
   convert,
+  parse,
   type ConvertFileSystem,
 } from '../../main/ts/index.ts'
 import type { Diagnostic, Manifest } from '../../main/ts/graph.ts'
@@ -357,6 +358,36 @@ describe('convert input normalization', () => {
         'package.json': JSON.stringify({ workspaces: ['{packages,..}/x'] }),
       },
     }, { to: 'npm-3' })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  })
+})
+
+describe('convert with an explicit source format', () => {
+  const truncated = '{"lockfileVersion":3,'
+
+  it('reports text that detection cannot place as parse reports it', async () => {
+    const parsed = (() => {
+      try { parse(truncated, 'npm-3') } catch (error) { return error }
+    })() as { code: string, message: string }
+    await expect(convert(truncated, { sourceFormat: 'npm-3', target: 'pnpm-v9' }))
+      .rejects.toMatchObject({ code: parsed.code, message: parsed.message })
+    expect(parsed.code).not.toBe('FORMAT_DETECT_FAILED')
+  })
+
+  it('refuses an unknown source format without echoing the lock', async () => {
+    const lock = '{"lockfileVersion":3, "packages": {"node_modules/a": {"resolved": "https://u:SECRET@registry.example/a.tgz"}}}'
+    const error = await convert(lock, { sourceFormat: 'npm3' as never, target: 'pnpm-v9' }).catch(thrown => thrown)
+    expect(error).toMatchObject({ code: 'FORMAT_MISMATCH', message: 'unknown format id "npm3"' })
+  })
+
+  it('still refuses a source format that detection contradicts', async () => {
+    const yarn = '# yarn lockfile v1\n\n"a@^1":\n  version "1.0.0"\n'
+    await expect(convert(yarn, { sourceFormat: 'npm-3', target: 'pnpm-v9' }))
+      .rejects.toMatchObject({ code: 'FORMAT_MISMATCH', message: expect.stringContaining('disagrees with detected yarn-classic') })
+  })
+
+  it('still reports a detection failure when no source format is given', async () => {
+    await expect(convert('not a lockfile', { target: 'pnpm-v9' }))
+      .rejects.toMatchObject({ code: 'FORMAT_DETECT_FAILED' })
   })
 })
 

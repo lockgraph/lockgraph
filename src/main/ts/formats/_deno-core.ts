@@ -36,6 +36,7 @@ import {
   tarballHashes,
 } from '../recipe/integrity.ts'
 import { registryTarballUrl } from '../recipe/resolution.ts'
+import { hasConflictMarkers } from './_conflict-markers.ts'
 
 export interface DenoParseOptions {
   manifests?: Readonly<Record<string, Manifest>>
@@ -2267,10 +2268,6 @@ function validateNonNpmIntegrity(layout: DenoLayout): void {
       throw failure(`deno adapter: remote ${url} integrity must be lowercase SHA-256 hex`)
     }
   }
-}
-
-function hasConflictMarkers(input: string): boolean {
-  return /^(?:<{7}|\|{7}|={7}|>{7})(?: .*)?$/m.test(input)
 }
 
 function splitNameAndTail(value: string): { name: string; tail: string } | undefined {

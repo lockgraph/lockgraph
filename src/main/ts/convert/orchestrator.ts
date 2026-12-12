@@ -17,6 +17,7 @@ import {
   check,
   detect,
   diagnosticKey,
+  isFormatId,
   packageManagerFamilyOf,
   parse,
   refusalWithDiagnostics,
@@ -419,7 +420,7 @@ async function prepareConversionRuntime(
     diagnostics.push(diagnostic)
     options.onDiagnostic?.(diagnostic)
   }
-  const prepared = await prepareConvertInput(input, options, { detect }, dependencies)
+  const prepared = await prepareConvertInput(input, options, { detect, isFormat: isFormatId }, dependencies)
   for (const diagnostic of prepared.diagnostics) report(diagnostic)
   const sources = await mergedEnrichSources(prepared, options)
   if (

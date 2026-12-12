@@ -346,6 +346,33 @@ function parseBunfig(text: string, reg: RegMap, tokens: AuthEntry[], env: Record
   }
 }
 
+// The arguments are checked before any file is read: a `cwd` that is not a string
+// or an unknown dialect is a malformed call, refused as a TypeError naming the
+// accepted values, rather than a crash deep in the configuration readers. An
+// empty `cwd` stays valid: path.join resolves it against the process directory.
+function dialectProfile(
+  cwd: unknown,
+  opts: ResolveRegistryOptions | LegacyResolveRegistryOptions | undefined,
+): SourceProfile {
+  if (typeof cwd !== 'string') {
+    throw new TypeError('resolveRegistry: cwd must be a string')
+  }
+  if (opts === null || typeof opts !== 'object') {
+    throw new TypeError('resolveRegistry: options must be an object with a config dialect')
+  }
+  const dialect: unknown = 'config' in opts ? opts.config : opts.ecosystem
+  if (typeof dialect !== 'string' || !Object.prototype.hasOwnProperty.call(PROFILES, dialect)) {
+    throw new TypeError(
+      `resolveRegistry: config must be one of ${Object.keys(PROFILES).join(', ')}; got ${describe(dialect)}`,
+    )
+  }
+  return PROFILES[dialect as RegistryConfigDialect]
+}
+
+function describe(value: unknown): string {
+  return typeof value === 'string' ? JSON.stringify(value) : value === null ? 'null' : typeof value
+}
+
 /**
  * Resolve registry routing + host-bound auth for `opts.ecosystem` under `cwd`
  * (project) + `home` (user) + the ecosystem's env namespace + an explicit
@@ -360,9 +387,9 @@ export function resolveRegistry(
   cwd: string,
   opts: ResolveRegistryOptions | LegacyResolveRegistryOptions,
 ): ResolvedRegistryConfig {
+  const profile = dialectProfile(cwd, opts)
   const env = opts.env ?? process.env
   const home = opts.home ?? os.homedir()
-  const profile = PROFILES['config' in opts ? opts.config : opts.ecosystem]
   const reg: RegMap = { scopes: Object.create(null) as Record<string, string> }
   const tokens: AuthEntry[] = []
   const basic: BasicParts = new Map()

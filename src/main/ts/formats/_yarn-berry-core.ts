@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { hasConflictMarkers } from './_conflict-markers.ts'
 import { oneEdgePerName } from './_one-edge-per-name.ts'
 import path from 'node:path'
 import semver from 'semver'
@@ -1003,7 +1004,7 @@ function parseLockSyml(input: string): ReturnType<typeof parseSyml> {
     return parseSyml(input)
   } catch (error) {
     if (!(error instanceof SymlParseError)) throw error
-    const conflicted = /^(<{7}|={7}|>{7})( |\r?$)/m.test(input)
+    const conflicted = hasConflictMarkers(input)
     throw new LockfileError({
       code: 'PARSE_FAILED',
       message: conflicted

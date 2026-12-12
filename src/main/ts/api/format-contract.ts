@@ -5,6 +5,7 @@ import type {
   OverrideConstraint,
 } from '../graph.ts'
 import type { ObserveOptions, OperationSources } from './operation.ts'
+import { LockfileError } from './errors.ts'
 
 export type FormatId =
   | 'yarn-berry-v4'
@@ -35,6 +36,16 @@ export type YarnBerryFormatId = Extract<FormatId, `yarn-berry-v${string}`>
 /** Both bun lockfile generations. `bun-text` is generation 1 — it keeps its
  *  published name rather than being renamed to `bun-text-v1`. */
 export type BunTextFormatId = Extract<FormatId, 'bun-text' | 'bun-text-v2'>
+
+// A caller that swaps two string arguments passes lockfile text where a format id
+// belongs. The message quotes the value only when it could be an id, so the text
+// of a lock, which may carry registry credentials, never lands in an error.
+export function unknownFormatError(value: unknown): LockfileError {
+  const shown = typeof value === 'string'
+    ? /^[\w.-]{1,64}$/.test(value) ? JSON.stringify(value) : `(a string of ${value.length} characters, not a format id)`
+    : `(${value === null ? 'null' : typeof value})`
+  return new LockfileError({ code: 'FORMAT_MISMATCH', message: `unknown format id ${shown}` })
+}
 
 export function isBunTextFormat(format: string): format is BunTextFormatId {
   return format === 'bun-text' || format === 'bun-text-v2'

@@ -153,6 +153,8 @@ export interface LiveRegistryAdapter extends RemoteArtifactRegistry {
  * configuration (`options.config` names its grammar). Use it when the resolved
  * values are wanted rather than an adapter.
  *
+ * @throws `TypeError` for a `cwd` that is not a string, missing options, or an
+ *   unknown `config` dialect.
  * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#resolveregistry
  */
 export const resolveRegistry = resolveRegistryInternal as unknown as (
@@ -169,7 +171,10 @@ export const resolveRegistry = resolveRegistryInternal as unknown as (
  * `LockfileError` `REGISTRY_UNAVAILABLE`; a packument `404` reads as a package
  * that does not exist.
  *
- * @throws `TypeError` when `fetch` is not a function.
+ * @throws `TypeError` when `fetch` or `limit` is not a function, or when the
+ *   options mix shapes: `url` or `authHeader` next to `cwd` or a `config` object,
+ *   or a dialect name, `registry`, `env` or `home` without `cwd`. A field set to
+ *   `undefined` or `null` counts as absent.
  * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#liveregistry
  */
 export const liveRegistry = liveRegistryInternal as unknown as (

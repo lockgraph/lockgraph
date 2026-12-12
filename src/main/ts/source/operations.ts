@@ -1,6 +1,7 @@
 import { detect } from '../api/format-api.ts'
 import type { FormatId } from '../api/format-contract.ts'
 import { LockfileError } from '../api/errors.ts'
+import { hasConflictMarkers } from '../formats/_conflict-markers.ts'
 import {
   normalizeSourceRules,
   type SourceRule,
@@ -357,7 +358,27 @@ function operationInput(
       message: `Source locator operations are not supported for ${format}: ${unsupported}`,
     })
   }
-  return Object.freeze({ format, rules, entries: scanSourceEntries(input, format) })
+  return Object.freeze({ format, rules, entries: scannedEntries(input, format) })
+}
+
+// The scanners throw a SyntaxError on text they cannot read: a JSON lock that is
+// not JSON, or a quoted value whose escapes are invalid. That is a refusal of
+// the input, so it is reported as PARSE_FAILED, naming a conflicted merge when
+// the text has one. A yarn-classic lock is read line by line, so the locators
+// on both sides of a conflict are reported and rewritten, by design.
+function scannedEntries(input: string, format: FormatId): readonly SourceEntry[] {
+  try {
+    return scanSourceEntries(input, format)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    throw new LockfileError({
+      code: 'PARSE_FAILED',
+      message: hasConflictMarkers(input)
+        ? `the ${format} lock contains unresolved git conflict markers; resolve the merge first (${error.message})`
+        : `the ${format} lock could not be read: ${error.message}`,
+      cause: error,
+    })
+  }
 }
 
 function unmatchedItems(
@@ -379,7 +400,10 @@ function unmatchedItems(
  * false when an entry could not be rewritten or a rule matched nothing.
  * Supports npm, yarn-classic, pnpm and deno locks.
  *
- * @throws `LockfileError`: `CAPABILITY_LACK` for an unsupported format, `FORMAT_DETECT_FAILED`.
+ * @throws `LockfileError`: `CAPABILITY_LACK` for an unsupported format,
+ *   `FORMAT_DETECT_FAILED`, `PARSE_FAILED` for a JSON lock that cannot be read,
+ *   such as one with unresolved git conflict markers. In a yarn-classic lock the
+ *   locators on both sides of a conflict are handled.
  * @throws `TypeError` for a malformed rule.
  * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#overridesource
  */
@@ -453,7 +477,10 @@ export function overrideSource(
  * entry whose source the lock does not record, or on a rule that matched nothing.
  * Supports npm, yarn-classic, pnpm and deno locks.
  *
- * @throws `LockfileError`: `CAPABILITY_LACK` for an unsupported format, `FORMAT_DETECT_FAILED`.
+ * @throws `LockfileError`: `CAPABILITY_LACK` for an unsupported format,
+ *   `FORMAT_DETECT_FAILED`, `PARSE_FAILED` for a JSON lock that cannot be read,
+ *   such as one with unresolved git conflict markers. In a yarn-classic lock the
+ *   locators on both sides of a conflict are handled.
  * @throws `TypeError` for a malformed rule.
  * @see https://github.com/lockgraph/lockgraph/blob/master/docs/arch/API.md#assertsource
  */

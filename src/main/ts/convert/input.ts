@@ -5,7 +5,7 @@ import type { Diagnostic, Graph, Manifest, OverrideConstraint, OverridePM } from
 import { evidenceOf, internalEvidenceOf } from '../completeness/evidence.ts'
 import { captureOverrides } from '../recipe/overrides.ts'
 import { readProjectFileSync } from '../registry/config.ts'
-import { isDenoFormat, type FormatId } from '../api/format-contract.ts'
+import { isDenoFormat, unknownFormatError, type FormatId } from '../api/format-contract.ts'
 import { expandBraces, matchesGlobSet } from './glob.ts'
 import type {
   ConvertDependencies,
@@ -64,6 +64,7 @@ interface PrepareOptions {
 
 interface PrepareRuntime {
   readonly detect: (input: string) => FormatId | undefined
+  readonly isFormat: (value: unknown) => value is FormatId
 }
 
 function invalid(message: string, cause?: unknown): LockfileError {
@@ -526,21 +527,27 @@ function validateSource(
   filename: string | undefined,
   content: string,
   from: FormatId | undefined,
-  detect: PrepareRuntime['detect'],
+  runtime: PrepareRuntime,
 ): FormatId {
-  const detected = detect(content)
-  if (detected === undefined) throw detectFailure('convert: source format not detected')
-  if (from !== undefined && from !== detected) {
+  if (from !== undefined && !runtime.isFormat(from)) throw unknownFormatError(from)
+  // Detection must agree with an explicit source format. When detection finds
+  // nothing, the explicit format stands, as it does for `parse`: its adapter then
+  // reads the text and names what is wrong with it, instead of a detection
+  // failure the caller already ruled out by naming the format.
+  const detected = runtime.detect(content)
+  if (detected === undefined && from === undefined) throw detectFailure('convert: source format not detected')
+  if (from !== undefined && detected !== undefined && from !== detected) {
     throw mismatch(`convert: explicit source ${from} disagrees with detected ${detected}`)
   }
+  const source = detected ?? from as FormatId
   if (filename !== undefined) {
     const role = classify(filename)
     if (role.kind !== 'lock') throw invalid(`${filename}: selected source is not a supported lock filename`)
-    if (role.family !== familyOf(detected)) {
-      throw mismatch(`${filename}: filename family ${role.family} disagrees with detected ${detected}`)
+    if (role.family !== familyOf(source)) {
+      throw mismatch(`${filename}: filename family ${role.family} disagrees with ${detected === undefined ? 'explicit' : 'detected'} ${source}`)
     }
   }
-  return detected
+  return source
 }
 
 function prepareProjectFiles(
@@ -560,7 +567,7 @@ function prepareProjectFiles(
   }
   const lock = locks[0]!
   const lockfile = decodeText(lock.content, lock.path)
-  const source = validateSource(lock.path, lockfile, options.from, runtime.detect)
+  const source = validateSource(lock.path, lockfile, options.from, runtime)
   const root = path.posix.dirname(lock.path) === '.' ? '' : path.posix.dirname(lock.path)
   const prefix = root === '' ? '' : `${root}/`
   const pnpmWorkspacePath = `${prefix}pnpm-workspace.yaml`
@@ -741,7 +748,7 @@ export async function prepareConvertInput(
   if (typeof input === 'string') {
     return {
       lockfile: input,
-      source: validateSource(undefined, input, options.from, runtime.detect),
+      source: validateSource(undefined, input, options.from, runtime),
       diagnostics: [],
       mode: 'content',
     }

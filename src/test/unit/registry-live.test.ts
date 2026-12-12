@@ -297,6 +297,47 @@ describe('registry/live — option handling', () => {
     expect(() => liveRegistry({ fetch: 123 as unknown as typeof fetch })).toThrow(TypeError)
     expect(() => liveRegistry({ fetch: 123 as unknown as typeof fetch })).toThrow(/fetch/)
   })
+
+  it('checks fetch and limit in every option shape', () => {
+    const notAFunction = 123 as unknown as typeof fetch
+    const config = { registryFor: () => 'https://registry.example', authHeaderFor: () => undefined }
+    expect(() => liveRegistry({ cwd: '.', config: 'npm', fetch: notAFunction })).toThrow(/opts\.fetch is not a function/)
+    expect(() => liveRegistry({ config, fetch: notAFunction })).toThrow(/opts\.fetch is not a function/)
+    expect(() => liveRegistry({ url: 'https://registry.example', limit: 1 as never })).toThrow(/opts\.limit is not a function/)
+  })
+
+  it('refuses options that mix fields of different shapes', () => {
+    const config = { registryFor: () => 'https://registry.example', authHeaderFor: () => undefined }
+    const cases: Array<[unknown, RegExp]> = [
+      [{ cwd: '.', config: 'npm', url: 'https://other.example' }, /url cannot be combined with cwd/],
+      [{ cwd: '.', config: 'npm', authHeader: 'Bearer x' }, /authHeader cannot be combined with cwd/],
+      [{ config, url: 'https://other.example' }, /url cannot be combined with a config object/],
+      [{ config, registry: 'https://other.example' }, /registry cannot be combined with a config object/],
+      [{ config: 'npm' }, /need cwd/],
+      [{ url: 'https://registry.example', registry: 'https://other.example' }, /need cwd/],
+      [{ cwd: 1, config: 'npm' }, /cwd must be a string/],
+    ]
+    for (const [options, message] of cases) {
+      expect(() => liveRegistry(options as never)).toThrow(TypeError)
+      expect(() => liveRegistry(options as never)).toThrow(message)
+    }
+  })
+
+  it('treats a field set to null as absent', () => {
+    const reg = liveRegistry({ url: 'https://registry.example', fetch: null, limit: null, cwd: null, config: null } as never)
+    expect(typeof reg.packument).toBe('function')
+  })
+
+  it('treats a field set to undefined as absent', () => {
+    const reg = liveRegistry({
+      url: 'https://registry.example',
+      authHeader: undefined,
+      fetch: undefined,
+      limit: undefined,
+      ...{ cwd: undefined, registry: undefined },
+    } as never)
+    expect(typeof reg.packument).toBe('function')
+  })
 })
 
 describe('registry/live — resolve() libc enrichment (corgi drops libc → YN0028 without this)', () => {

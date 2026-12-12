@@ -186,7 +186,7 @@ manifests, a registry or cached archives.
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `input` | `string \| Graph \| FileSource` | yes | | Lockfile text, a graph, or the project's files. |
-| `options.sourceFormat` | `FormatId` | no | detected | Source format. |
+| `options.sourceFormat` | `FormatId` | no | detected | Source format. It must agree with detection; text that detection cannot place is read as this format, as `parse` does. |
 | `options.contract` | `ConversionContract` | no | `'snapshot'` | See [contracts](#contracts). |
 | `options.strict` | `boolean` | no | `true` | As `stringify`. |
 | `options.lineEnding` | `'lf' \| 'crlf'` | no | source | Line endings. |
@@ -338,8 +338,10 @@ Supported: npm-\*, yarn-classic, pnpm (explicit `resolution.tarball` locators), 
 Yarn berry and bun are refused: they record no locator for a registry package, whose registry
 comes from `.yarnrc.yml`, or from `.npmrc` / `bunfig.toml`.
 
-**Throws** `LockfileError` — `CAPABILITY_LACK` (unsupported format), `FORMAT_DETECT_FAILED`;
-`TypeError` for a malformed rule.
+**Throws** `LockfileError` — `CAPABILITY_LACK` (unsupported format), `FORMAT_DETECT_FAILED`,
+`PARSE_FAILED` for a JSON lock that cannot be read, naming unresolved git conflict markers when it
+has them; `TypeError` for a malformed rule. A yarn-classic lock is read line by line, so the
+locators on both sides of a conflict are rewritten and either resolution of the merge keeps them.
 
 <!-- readme-example id="api-overridesource" mode="typecheck" -->
 ```ts
@@ -760,8 +762,10 @@ prefix. Getting the binding right is the library's job, not the caller's.
 
 **Returns** `LiveRegistryAdapter`.
 
-**Throws** a `TypeError` when `fetch` is not a function. Mixing the shapes is not
-refused: the direct fields `url` and `authHeader` are ignored next to `cwd` or `config`.
+**Throws** a `TypeError`, before anything is read or requested, when `fetch` or `limit` is not
+a function, or when the options mix shapes: `url` or `authHeader` next to `cwd` or a `config`
+object, or a dialect name, `registry`, `env` or `home` without `cwd`. A field set to `undefined`
+or `null` counts as absent.
 
 A packument request answered `404` reads as a package that does not exist. Any other
 error status, or a registry that cannot be reached, rejects `packument()` and
@@ -819,7 +823,8 @@ configuration. Use it when the resolved values are wanted rather than an adapter
 
 **Returns** `RegistryConfig`.
 
-**Throws** nothing for a supported `config`.
+**Throws** a `TypeError` for a `cwd` that is not a string, missing options, or an unknown
+`config` dialect.
 
 ## defaultFetch
 
