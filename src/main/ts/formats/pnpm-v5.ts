@@ -79,7 +79,7 @@ import {
   type Node,
   type OverrideConstraint,
 } from '../graph.ts'
-import { emitSriForRegistry } from '../recipe/integrity.ts'
+import { emitSriForRegistry, integrityForEmit, type VerbatimIntegrity } from '../recipe/integrity.ts'
 import { isHashedPeerSetToken } from '../recipe/patch.ts'
 import { captureOverrides, projectOverrides } from '../recipe/overrides.ts'
 import { governingOverrideFor } from '../recipe/descriptor-resolve.ts'
@@ -117,6 +117,7 @@ import {
   resolveWorkspaceDirectoryId,
   sortRecord,
   tarballPayloadOf,
+  verbatimPnpmIntegrity,
   recordedPnpmSourceOf,
   indexPnpmSources,
   withPnpmPeerSources,
@@ -221,6 +222,8 @@ export interface ParsedPackagesKey { name: string; version: string; peers: PeerE
 
 interface PnpmV5NodeSidecar {
   packageKey?: string
+  /** See PnpmNodeSidecar.verbatimIntegrity. */
+  verbatimIntegrity?: VerbatimIntegrity
   nativeName?: string
   nativeVersion?: string
   prepare?: boolean
@@ -819,11 +822,14 @@ function addPackageNode(
   }
   sidecar.nodes.set(nodeId, nodeSc)
 
+  // pnpm-v5's sidecar is its own, so only pnpm-v5 output carries a verbatim integrity.
   const payload = tarballPayloadOf(pkgEntry, nodeId, diagnostics, {
     name,
     version,
     registry: context.options.registryFor?.(name),
-  }) ?? {}
+  }, 'pnpm-v5') ?? {}
+  const verbatim = verbatimPnpmIntegrity(pkgEntry, { name, version }, payload)
+  if (verbatim !== undefined) nodeSc.verbatimIntegrity = verbatim
   if (nodeSc.peerDependencies !== undefined) {
     payload.peerDependencies = { ...nodeSc.peerDependencies }
   }
@@ -1410,7 +1416,11 @@ function buildPackageEntry(
   const derivedPnpm = derivePnpmResolutionFromCanonical(tarball?.resolution)
   if (tarball !== undefined) {
     const resolution: YamlMap = {}
-    const integ = emitSriForRegistry(tarball.integrity, nativeResolution)
+    const integ = integrityForEmit(
+      emitSriForRegistry(tarball.integrity, nativeResolution),
+      representative,
+      sidecar?.nodes.get(representative.id)?.verbatimIntegrity,
+    )
     if (integ !== undefined) resolution.integrity = integ
     if (nativeIsPnpmUrl) resolution.tarball = stripRegistrySha1Fragment(nativeResolution!)
     else if (derivedPnpm?.tarball !== undefined) resolution.tarball = derivedPnpm.tarball

@@ -65,7 +65,15 @@ import { nodeVersionOf } from './_node-id.ts'
 import { locateAuthoritativeRootNode } from './_root-authority.ts'
 import { captureOverrides, projectOverrides } from '../recipe/overrides.ts'
 import { governingOverrideFor } from '../recipe/descriptor-resolve.ts'
-import { parseSri, emitSriForRegistry, isEmptyIntegrity } from '../recipe/integrity.ts'
+import {
+  emitSriForRegistry,
+  integrityForEmit,
+  isEmptyIntegrity,
+  parseSri,
+  unparseableSriMembers,
+  verbatimIntegrityOf,
+  type VerbatimIntegrity,
+} from '../recipe/integrity.ts'
 import {
   parse as parseResolutionRecipe,
   registryTarballUrl,
@@ -260,6 +268,10 @@ export interface PnpmNodeSidecar {
   nativeName?: string
   prepare?: boolean
   gitHosted?: boolean
+  /** The `resolution.integrity` value as written, when the canonical model
+   * cannot reproduce it (a member with no parseable hash). In a registry entry
+   * it is the whole resolution, so the writer puts it back while it applies. */
+  verbatimIntegrity?: VerbatimIntegrity
   /** Verbatim resolved dependency slot values keyed
    * `${kind}\0${targetNodeId}\0${aliasSlot}`. */
   resolvedDependencies?: Map<string, string>
@@ -1350,6 +1362,8 @@ function pnpmPackagePayload(
     version,
     registry: registryFor?.(name),
   }) ?? {}
+  const verbatim = verbatimPnpmIntegrity(pkgEntry, { name, version }, payload)
+  if (verbatim !== undefined) nodeSc.verbatimIntegrity = verbatim
   if (nodeSc.peerDependencies !== undefined) {
     payload.peerDependencies = { ...nodeSc.peerDependencies }
   }
@@ -2795,7 +2809,11 @@ function writePackageResolution(context: PackageEntryContext): void {
   if (tarball !== undefined) {
     const resolution: YamlMap = {}
     if (nodeSc?.gitHosted !== undefined) resolution.gitHosted = nodeSc.gitHosted
-    const sri = emitSriForRegistry(tarball.integrity, nativeResolution)
+    const sri = integrityForEmit(
+      emitSriForRegistry(tarball.integrity, nativeResolution),
+      representative,
+      nodeSc?.verbatimIntegrity,
+    )
     if (sri !== undefined) resolution.integrity = sri
     if (nativeIsPnpmUrl) resolution.tarball = stripRegistrySha1Fragment(nativeResolution!)
     else if (derivedPnpm?.tarball !== undefined) {
@@ -3680,23 +3698,37 @@ export function resolvePnpmSourceTarget(ids: ReadonlySet<string>, candidate: str
   return match
 }
 
+/** The verbatim record for a pnpm entry whose `resolution.integrity` does not round-trip. */
+export function verbatimPnpmIntegrity(
+  pkgEntry: unknown,
+  node: Readonly<{ name: string; version: string }>,
+  payload: TarballPayload,
+): VerbatimIntegrity | undefined {
+  if (!isPlainObject(pkgEntry) || !isPlainObject(pkgEntry.resolution)) return undefined
+  const raw = pkgEntry.resolution.integrity
+  if (typeof raw !== 'string') return undefined
+  return verbatimIntegrityOf(raw, node, emitSriForRegistry(payload.integrity, payload.nativeResolution))
+}
+
 /** Build canonical metadata from a pnpm native packages entry. */
 export function tarballPayloadOf(
   entry: unknown,
   subject: string,
   diagnostics: Diagnostic[],
   registry?: Readonly<{ name: string; version: string; registry?: string }>,
+  integrityCarriers = 'pnpm-v6 and pnpm-v9',
 ): TarballPayload | undefined {
   if (!isPlainObject(entry)) return undefined
   const payload: TarballPayload = {}
   const resolution = entry.resolution
   if (isPlainObject(resolution) && typeof resolution.integrity === 'string') {
+    // A member with no parseable hash stays in pnpm output through the node
+    // sidecar (verbatimPnpmIntegrity); other targets lose it, as the diagnostic says.
     const integrity = parseSri(resolution.integrity, 'sri')
-    if (isEmptyIntegrity(integrity)) {
-      diagnostics.push(invalidIntegrityDiagnostic('PNPM', subject, resolution.integrity))
-    } else {
-      payload.integrity = integrity
+    if (unparseableSriMembers(resolution.integrity).length > 0) {
+      diagnostics.push(invalidIntegrityDiagnostic('PNPM', subject, resolution.integrity, integrityCarriers))
     }
+    if (!isEmptyIntegrity(integrity)) payload.integrity = integrity
   }
   // canonical resolution from pnpm `resolution:` block.
   // Workspace canonical lives on Node.workspacePath; not on TarballPayload.

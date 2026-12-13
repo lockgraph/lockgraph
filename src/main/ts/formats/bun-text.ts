@@ -39,7 +39,7 @@ import {
   type TarballPayload,
 } from '../graph.ts'
 import { LockfileError } from '../api/errors.ts'
-import { parseSri, emitSriForRegistry, isEmptyIntegrity } from '../recipe/integrity.ts'
+import { parseSri, emitSriForRegistry, isEmptyIntegrity, unparseableSriMembers } from '../recipe/integrity.ts'
 import {
   emitDropped as patchEmitDropped,
   emitDropped as recipeEmitDropped,
@@ -772,12 +772,13 @@ function setBunTarball(
   if (resolution === undefined && integrity === undefined) return
   const payload: TarballPayload = resolution === undefined ? {} : { resolution }
   if (integrity !== undefined) {
+    // bun output replays the package tuple as written, so a value with a member
+    // that parses to no hash survives there; other targets lose that member.
     const parsed = parseSri(integrity, 'sri')
-    if (isEmptyIntegrity(parsed)) {
-      context.diagnostics.push(invalidIntegrityDiagnostic('BUN_TEXT', nodeId, integrity))
-    } else {
-      payload.integrity = parsed
+    if (unparseableSriMembers(integrity).length > 0) {
+      context.diagnostics.push(invalidIntegrityDiagnostic('BUN_TEXT', nodeId, integrity, 'bun-text and bun-text-v2'))
     }
+    if (!isEmptyIntegrity(parsed)) payload.integrity = parsed
   }
   context.builder.setTarball({ name, version, ...(source === undefined ? {} : { source }) }, payload)
 }

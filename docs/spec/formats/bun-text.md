@@ -112,6 +112,18 @@ this is only how bun-text *carries* it.
   writes `""` in slot 3 (the slot is positional and not freely omissible).
 - A space-joined multi-algorithm SRI is preserved in full as a multiset
   ([`_common.md` §3.5](./_common.md#35-the-multi-hash-case-and-the-equivalence-rule)).
+- A value the model cannot reproduce — a member with no hash, such as a
+  truncated sha512 — is written back byte for byte, because bun output replays
+  the package tuple. `BUN_TEXT_INVALID_INTEGRITY` names what has no hash; other
+  targets drop it
+  ([`_common.md` §3.7](./_common.md#37-an-integrity-value-the-model-cannot-reproduce)).
+
+> **Measured** · bun 1.3.14 · 2026-12-12 · `bun install --frozen-lockfile` refuses an
+> entry whose integrity is a truncated sha512 (`Integrity check failed`), and
+> installs one with invalid base64, an unknown algorithm or a bad member beside a
+> valid one; `bun install` then rewrites those values. lockgraph 0.10.1 already wrote
+> every case back byte for byte; only its diagnostic said the value was dropped, and
+> a bad member beside a valid one went unnamed.
 
 ## Conversion inputs
 

@@ -90,7 +90,15 @@ parsed/emitted via the shared `_pnpm-flat-core.ts` (`parseSri` / `emitSri`)
 under the [`_common.md` §3 model](./_common.md#3-integrity-model). In v9 the
 `packages` block holds the version-keyed `resolution.integrity`, while
 `snapshots` holds the resolved dependency graph — integrity stays in
-`packages`.
+`packages`. A value the model cannot reproduce is written back byte for byte, as
+in pnpm-v5.
+
+> **Measured** · pnpm 10.34.9 · 2026-12-12 · a frozen install fails on an entry whose
+> integrity is a truncated sha512 (`ERR_PNPM_TARBALL_INTEGRITY`, after its retries),
+> invalid base64, an unknown algorithm, or a bad member beside a valid one.
+> `pnpm install` keeps every value as written. lockgraph 0.10.1 dropped the value and
+> the `resolution` line; pnpm stops on such an entry in 0.3 s with `Cannot use 'in'
+> operator to search for 'directory' in undefined`.
 
 ## Conversion inputs
 

@@ -149,6 +149,18 @@ export function parseSri(raw: string, origin: HashOrigin = 'sri'): Integrity {
 }
 
 /**
+ * Whether a lock's raw integrity value comes back byte-identical through
+ * `parseSri` and `emitSri`. A value that does not (a member with no parseable
+ * hash, such as a truncated sha512, invalid base64 or an unknown algorithm too
+ * short to be a digest) must be carried verbatim by a same-format writer:
+ * dropping it turns an install the package manager refuses into one it runs
+ * unverified.
+ */
+export function sriRoundTrips(raw: string): boolean {
+  return emitSri(parseSri(raw, 'sri')) === raw
+}
+
+/**
  * Emit an SRI field from the TARBALL-origin hashes, space-joined in source
  * order. `berry-zip` hashes are excluded — a zip-cache digest is not a valid
  * SRI. Returns `undefined` when no tarball-origin hash exists, signalling the
@@ -178,6 +190,53 @@ export function emitSriForRegistry(i: Integrity | undefined, resolvedUrl: string
   if (sri !== undefined) return sri
   const hex = resolvedUrl !== undefined ? REGISTRY_TGZ_SHA1_FRAGMENT.exec(resolvedUrl)?.[1]?.toLowerCase() : undefined
   return hex !== undefined ? `sha1-${hexToBase64(hex)}` : undefined
+}
+
+/**
+ * The members of a raw integrity value that parse to no hash, in source order.
+ * Empty when every member is a hash lockgraph models.
+ */
+export function unparseableSriMembers(raw: string): string[] {
+  return raw.trim().split(/\s+/).filter(member => member !== '' && isEmptyIntegrity(parseSri(member, 'sri')))
+}
+
+/**
+ * A lock's integrity value that the canonical model cannot reproduce byte for
+ * byte, held by a format's per-node sidecar so a same-format writer can put it
+ * back. It belongs to the bytes it was written for: `name` and `version` pin
+ * the package, and `canonical` is what that format's writer emits from the
+ * parsed hashes (each writer computes it its own way, so the caller supplies
+ * it). Once anything changes the node's integrity (a refurbish, a bump to new
+ * bytes), the writer's canonical value moves and the record stops applying.
+ */
+export interface VerbatimIntegrity {
+  readonly raw: string
+  readonly name: string
+  readonly version: string
+  readonly canonical: string | undefined
+}
+
+/** The record for a raw value that does not round-trip, else `undefined`. */
+export function verbatimIntegrityOf(
+  raw: string,
+  node: Readonly<{ name: string; version: string }>,
+  canonical: string | undefined,
+): VerbatimIntegrity | undefined {
+  if (sriRoundTrips(raw)) return undefined
+  return Object.freeze({ raw, name: node.name, version: node.version, canonical })
+}
+
+/** The integrity a same-format writer emits: the verbatim value while it still applies. */
+export function integrityForEmit(
+  canonical: string | undefined,
+  node: Readonly<{ name: string; version: string }>,
+  verbatim: VerbatimIntegrity | undefined,
+): string | undefined {
+  if (verbatim !== undefined
+    && verbatim.name === node.name
+    && verbatim.version === node.version
+    && verbatim.canonical === canonical) return verbatim.raw
+  return canonical
 }
 
 /**

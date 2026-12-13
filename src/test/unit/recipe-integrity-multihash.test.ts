@@ -12,9 +12,14 @@ import {
   parseSri,
   pickAlgorithm,
   pickTarballSha512,
+  integrityForEmit,
+  sriRoundTrips,
   tarballHashes,
+  unparseableSriMembers,
+  verbatimIntegrityOf,
   type Integrity,
 } from '../../main/ts/recipe/integrity.ts'
+import { invalidIntegrityDiagnostic } from '../../main/ts/recipe/diagnostics.ts'
 
 // ms@2.1.3 digests across artefacts/algorithms.
 const MS_NPM_SRI  = 'sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=='
@@ -187,5 +192,60 @@ describe('integrity/integrityEquivalent', () => {
     const tarball: Integrity = { hashes: [{ algorithm: 'sha512', digest: MS_NPM_HEX, origin: 'sri' }] }
     const zip:     Integrity = { hashes: [{ algorithm: 'sha512', digest: MS_NPM_HEX, origin: 'berry-zip' }] }
     expect(integrityEquivalent(tarball, zip)).toBe(false)
+  })
+})
+
+describe('integrity/sriRoundTrips', () => {
+  it('holds for every value the model reproduces', () => {
+    for (const value of [MS_NPM_SRI, MS_SHA1_SRI, MS_MULTI_SRI]) expect(sriRoundTrips(value)).toBe(true)
+  })
+
+  it('fails for a value with a member that has no hash, or one spelled differently', () => {
+    for (const value of [MS_NPM_SRI.slice(0, -8), 'sha999-abcd', `${MS_NPM_SRI} sha1-AAAA`, MS_NPM_SRI.replace(/=+$/, '')]) {
+      expect(sriRoundTrips(value)).toBe(false)
+    }
+  })
+})
+
+describe('integrity/unparseableSriMembers', () => {
+  it('lists the members that parse to no hash, in source order', () => {
+    expect(unparseableSriMembers(`sha1-AAAA ${MS_NPM_SRI} sha999-abcd`)).toEqual(['sha1-AAAA', 'sha999-abcd'])
+    expect(unparseableSriMembers(MS_MULTI_SRI)).toEqual([])
+  })
+})
+
+describe('integrity/integrityForEmit', () => {
+  const node = { name: 'ms', version: '2.1.3' }
+  const raw = `${MS_NPM_SRI} sha1-AAAA`
+  const verbatim = verbatimIntegrityOf(raw, node, MS_NPM_SRI)!
+
+  it('records only a value that does not round-trip', () => {
+    expect(verbatimIntegrityOf(MS_NPM_SRI, node, MS_NPM_SRI)).toBeUndefined()
+    expect(verbatim).toEqual({ raw, name: 'ms', version: '2.1.3', canonical: MS_NPM_SRI })
+  })
+
+  it('writes the raw value while the integrity is the one parsed', () => {
+    expect(integrityForEmit(MS_NPM_SRI, node, verbatim)).toBe(raw)
+  })
+
+  it('writes the current value once the integrity or the version changed', () => {
+    expect(integrityForEmit(MS_SHA1_SRI, node, verbatim)).toBe(MS_SHA1_SRI)
+    expect(integrityForEmit(MS_NPM_SRI, { name: 'ms', version: '2.1.4' }, verbatim)).toBe(MS_NPM_SRI)
+    expect(integrityForEmit(undefined, node, verbatimIntegrityOf('sha512-AAAA', { name: 'ms', version: '2.1.2' }, undefined)))
+      .toBeUndefined()
+  })
+})
+
+describe('invalidIntegrityDiagnostic', () => {
+  it('names the whole value, or only the members that have no hash', () => {
+    expect(invalidIntegrityDiagnostic('NPM', 'ms@2.1.3', 'sha512-AAAA', 'npm')).toEqual({
+      code: 'NPM_INVALID_INTEGRITY',
+      severity: 'warning',
+      subject: 'ms@2.1.3',
+      message: 'integrity "sha512-AAAA" has no parseable hash; carried verbatim in npm output, dropped elsewhere',
+      data: { integrity: 'sha512-AAAA', unparseable: ['sha512-AAAA'] },
+    })
+    expect(invalidIntegrityDiagnostic('PNPM', 'ms@2.1.3', `${MS_NPM_SRI} sha1-AAAA`).message)
+      .toBe(`integrity ${JSON.stringify(`${MS_NPM_SRI} sha1-AAAA`)}: "sha1-AAAA" has no parseable hash; dropping`)
   })
 })

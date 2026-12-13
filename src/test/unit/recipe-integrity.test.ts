@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { canonicalDigest, pickAlgorithm } from '../../main/ts/recipe/integrity.ts'
 import type { Diagnostic } from '../../main/ts/graph.ts'
-import { convert, parse } from '../../main/ts/index.ts'
+import { convert, parse, stringify, type Diagnostic as PublicDiagnostic, type FormatId } from '../../main/ts/index.ts'
 
 // Adapter-level integrity BEHAVIOUR under (the multi-hash carrier).
 // Codec units (parseSri/emitSri/parseBerryChecksum/…) live in
@@ -167,5 +167,145 @@ describe('integrity cross-family emit WITHIN the SRI family preserves the tarbal
   it('npm-3 → pnpm-v9 keeps the tarball sha512 (both carry tarball SRIs)', async () => {
     const pnpm = await convert(fixture('simple/npm-3.lock'), { from: 'npm-3', to: 'pnpm-v9', strict: false })
     expect(canonicalDigest(parse('pnpm-v9', pnpm).tarballOf('ms@2.1.3')!.integrity!)).toBe(MS_NPM_SRI)
+  })
+})
+
+// An integrity value the model cannot reproduce is still the lock's checksum. A
+// package manager refuses an entry whose value it cannot verify, and installs an
+// entry with NO integrity unchecked, so a writer that drops the value turns a
+// refused install into an unverified one. Each same-format writer keeps it.
+const UNPARSEABLE_CASES: ReadonlyArray<Readonly<{ label: string; value: (valid: string) => string; unparseable: (valid: string) => string[] }>> = [
+  { label: 'a truncated sha512', value: valid => valid.slice(0, -8), unparseable: valid => [valid.slice(0, -8)] },
+  { label: 'invalid base64', value: () => `sha512-${'!'.repeat(86)}==`, unparseable: () => [`sha512-${'!'.repeat(86)}==`] },
+  { label: 'an unknown algorithm too short to be a digest', value: () => 'sha999-abcd', unparseable: () => ['sha999-abcd'] },
+  { label: 'a bad member beside a valid one', value: valid => `${valid} sha1-AAAA`, unparseable: () => ['sha1-AAAA'] },
+]
+
+// The first package integrity: the value after an `integrity` key, or for bun the
+// hash that closes a package tuple. A lock-level hash (npm-4's root
+// `packageExtensionsHash`) is not one.
+function firstPackageIntegrity(lock: string): string {
+  return (/integrity["']?:?\s*"?(sha512-[A-Za-z0-9+/]+={0,2})/.exec(lock) ?? /"(sha512-[A-Za-z0-9+/]+={0,2})"\]/.exec(lock))![1]!
+}
+
+function expectUnparseableIntegrityKept(format: FormatId, code: string): void {
+  const lock = fixture(`simple/${format}.lock`)
+  const valid = firstPackageIntegrity(lock)
+  for (const { label, value, unparseable } of UNPARSEABLE_CASES) {
+    const bad = value(valid)
+    // yarn 1 quotes a value that holds a space; a test lock must be spelled as yarn writes it.
+    const input = lock.split(valid).join(format === 'yarn-classic' && bad.includes(' ') ? `"${bad}"` : bad)
+    const diagnostics: PublicDiagnostic[] = []
+    const graph = parse(input, format, { onDiagnostic: diagnostic => diagnostics.push(diagnostic) })
+    expect(stringify(graph, format, { strict: false }), `${format}: ${label}`).toBe(input)
+    expect(diagnostics, `${format}: ${label}`).toContainEqual(expect.objectContaining({
+      code,
+      message: expect.stringContaining('carried verbatim'),
+      data: { integrity: bad, unparseable: unparseable(valid) },
+    }))
+  }
+}
+
+describe('unparseable integrity — npm keeps it verbatim', () => {
+  it.each(['npm-1', 'npm-2', 'npm-3', 'npm-4'] as const)('%s writes the value back byte for byte and names what has no hash', format => {
+    expectUnparseableIntegrityKept(format, 'NPM_INVALID_INTEGRITY')
+  })
+
+  it('drops the value in another format, after naming it', async () => {
+    const lock = fixture('simple/npm-3.lock')
+    const valid = firstPackageIntegrity(lock)
+    const diagnostics: PublicDiagnostic[] = []
+    const output = await convert(lock.split(valid).join(valid.slice(0, -8)), {
+      target: 'pnpm-v9', strict: false, onDiagnostic: diagnostic => diagnostics.push(diagnostic),
+    })
+    expect(output).not.toContain(valid.slice(0, -8))
+    expect(diagnostics).toContainEqual(expect.objectContaining({
+      code: 'NPM_INVALID_INTEGRITY',
+      message: expect.stringContaining('dropped elsewhere'),
+    }))
+  })
+})
+
+describe('unparseable integrity — pnpm keeps it verbatim', () => {
+  it.each(['pnpm-v5', 'pnpm-v6', 'pnpm-v9'] as const)('%s writes the resolution back byte for byte and names what has no hash', format => {
+    expectUnparseableIntegrityKept(format, 'PNPM_INVALID_INTEGRITY')
+  })
+})
+
+describe('unparseable integrity — bun keeps it verbatim', () => {
+  it.each(['bun-text', 'bun-text-v2'] as const)('%s writes the value back byte for byte and names what has no hash', format => {
+    expectUnparseableIntegrityKept(format, 'BUN_TEXT_INVALID_INTEGRITY')
+  })
+})
+
+describe('unparseable integrity — yarn-classic keeps it verbatim', () => {
+  it('writes the value back byte for byte and names what has no hash', () => {
+    expectUnparseableIntegrityKept('yarn-classic', 'YARN_CLASSIC_INVALID_INTEGRITY')
+  })
+})
+
+describe('unparseable integrity — npm-1 keeps each install path its own value', () => {
+  const tgz = (name: string, version: string): string => `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`
+  const A_SRI = `sha512-${createHash('sha512').update('a').digest('base64')}`
+  const npm1With = (top: string | undefined, nested: string | undefined): string => JSON.stringify({
+    name: 'x', version: '0.0.0', lockfileVersion: 1, requires: true,
+    dependencies: {
+      a: {
+        version: '1.0.0', resolved: tgz('a', '1.0.0'), integrity: A_SRI,
+        requires: { ms: '2.1.3' },
+        dependencies: { ms: { version: '2.1.3', resolved: tgz('ms', '2.1.3'), ...(nested === undefined ? {} : { integrity: nested }) } },
+      },
+      ms: { version: '2.1.3', resolved: tgz('ms', '2.1.3'), ...(top === undefined ? {} : { integrity: top }) },
+    },
+  }, null, 2) + '\n'
+  const truncated = MS_NPM_SRI.slice(0, -8)
+
+  it.each([
+    ['a valid top copy and a truncated nested one', MS_NPM_SRI, truncated],
+    ['a truncated top copy and a valid nested one', truncated, MS_NPM_SRI],
+    ['two different unparseable copies', truncated, 'sha999-abcd'],
+    ['no top value and a truncated nested one', undefined, truncated],
+  ] as const)('writes back %s byte for byte', (_label, top, nested) => {
+    const input = npm1With(top, nested)
+    const diagnostics: PublicDiagnostic[] = []
+    const graph = parse(input, 'npm-1', { onDiagnostic: diagnostic => diagnostics.push(diagnostic) })
+    expect(stringify(graph, 'npm-1', { strict: false })).toBe(input)
+    const named = [top, nested].filter(value => value !== undefined && value !== MS_NPM_SRI)
+    expect(diagnostics.filter(diagnostic => diagnostic.code === 'NPM_INVALID_INTEGRITY').map(diagnostic => diagnostic.data?.integrity))
+      .toEqual(expect.arrayContaining(named))
+  })
+})
+
+describe('unparseable integrity — where it is carried', () => {
+  // Each diagnostic names the formats that write the value back. A conversion
+  // among them keeps it; any other target drops it.
+  const withBad = (format: FormatId): Readonly<{ input: string; bad: string }> => {
+    const lock = fixture(`simple/${format}.lock`)
+    const valid = firstPackageIntegrity(lock)
+    const bad = valid.slice(0, -8)
+    return { input: lock.split(valid).join(bad), bad }
+  }
+
+  it.each([
+    ['npm-3', 'npm-2, npm-3 and npm-4', ['npm-2', 'npm-4'], ['npm-1', 'pnpm-v9']],
+    ['npm-2', 'npm-2, npm-3 and npm-4', ['npm-3'], ['npm-1']],
+    ['npm-1', 'npm-1', [], ['npm-2', 'npm-3']],
+    ['pnpm-v9', 'pnpm-v6 and pnpm-v9', ['pnpm-v6'], ['pnpm-v5', 'npm-3']],
+    ['pnpm-v5', 'pnpm-v5', [], ['pnpm-v6', 'pnpm-v9']],
+    ['bun-text', 'bun-text and bun-text-v2', ['bun-text-v2'], ['npm-3']],
+  ] as const)('%s names %s, and conversions agree', (source, carriers, keeps, drops) => {
+    const { input, bad } = withBad(source)
+    const diagnostics: PublicDiagnostic[] = []
+    const graph = parse(input, source, { onDiagnostic: diagnostic => diagnostics.push(diagnostic) })
+    expect(diagnostics).toContainEqual(expect.objectContaining({
+      message: expect.stringContaining(`carried verbatim in ${carriers} output, dropped elsewhere`),
+    }))
+    for (const target of keeps) expect(stringify(graph, target, { strict: false }), target).toContain(bad)
+    for (const target of drops) expect(stringify(graph, target, { strict: false }), target).not.toContain(bad)
+  })
+
+  it('converts npm-3 to npm-4 under strict, keeping the value', () => {
+    const { input, bad } = withBad('npm-3')
+    expect(stringify(parse(input, 'npm-3'), 'npm-4')).toContain(bad)
   })
 })

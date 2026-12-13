@@ -87,6 +87,18 @@ this is only how npm-2 *carries* it.
   accepted and preserved verbatim.
 - A space-joined multi-algorithm SRI is preserved in full as a multiset
   ([`_common.md` §3.5](./_common.md#35-the-multi-hash-case-and-the-equivalence-rule)).
+- A value the model cannot reproduce — a member with no hash, such as a
+  truncated sha512 — keeps the native `packages` entry, so the value is written
+  back byte for byte in `packages` and in the `dependencies` mirror, and
+  `NPM_INVALID_INTEGRITY` names each copy and what in it has no hash. npm-2, npm-3
+  and npm-4 share the native entry, so a conversion among them keeps it
+  ([`_common.md` §3.7](./_common.md#37-an-integrity-value-the-model-cannot-reproduce)).
+
+> **Measured** · npm 8.19.4 · 2026-12-12 · `npm ci` fails on an entry whose integrity
+> is a truncated sha512, invalid base64, or an unknown algorithm (short or full
+> length), the same way it fails on a wrong digest, and installs an entry with a bad
+> member beside a valid one. The same entries with no integrity install. `npm install`
+> keeps every value as written. lockgraph 0.10.1 dropped the value.
 
 ## Conversion inputs
 

@@ -30,7 +30,11 @@ import {
   isEmptyIntegrity,
   isTarballOrigin,
   tarballSha1ForUrlFragment,
+  integrityForEmit,
+  unparseableSriMembers,
+  verbatimIntegrityOf,
   type Integrity,
+  type VerbatimIntegrity,
 } from '../recipe/integrity.ts'
 import {
   ambiguousResolutionDiagnostic,
@@ -163,12 +167,14 @@ interface YarnClassicSidecar {
    * ownership is decided at emit, so a pin survives prune and rekey without
    * bookkeeping. */
   rootResolutions?: Record<string, string>
-  /** Per-NodeId `integrity` value that parsed to no hash (a SHA-512 that decodes to
-   * 65 bytes, say), kept as written. yarn 1.22.22 refuses to install such an entry
-   * (`Incorrect integrity when fetching from the cache`) and never repairs it, while
-   * an entry WITHOUT integrity installs unverified, so dropping it would turn a
-   * refused install into an unchecked one. Same-format emit writes it back. */
-  verbatimIntegrity?: Map<string, string>
+  /** Per-NodeId `integrity` value the canonical model cannot reproduce byte for
+   * byte, kept as written: one that parsed to no hash (a SHA-512 that decodes to
+   * 65 bytes, say), or a multi-hash value with such a member. yarn 1.22.22 refuses
+   * to install such an entry (`Incorrect integrity when fetching from the cache`)
+   * and never repairs it, while an entry WITHOUT integrity installs unverified, so
+   * dropping it would turn a refused install into an unchecked one. Same-format
+   * emit writes it back while the node's integrity is still the one parsed. */
+  verbatimIntegrity?: Map<string, VerbatimIntegrity>
   /** Per-NodeId verbatim unknown entry-field lines (see YarnClassicEntry.extras),
    *  for round-trip re-emit. */
   entryExtras?: Map<string, string[]>
@@ -244,7 +250,7 @@ interface ClassicParseContext {
   sidecar: Map<string, string[]>
   entryGroups: Map<string, string[][]>
   entryExtras: Map<string, string[]>
-  verbatimIntegrity: Map<string, string>
+  verbatimIntegrity: Map<string, VerbatimIntegrity>
   unresolvedDeps: Map<string, UnresolvedDepRef[]>
   unknownFields: Set<string>
   entryNodes: Array<{ node: Node; entry: YarnClassicEntry }>
@@ -919,15 +925,16 @@ function recordClassicTarball(
     return
   }
   const integrity = parseSri(entry.integrity, 'sri')
+  // A value the model cannot reproduce is still the lock's checksum line: keep
+  // it verbatim for same-format emit, guarded by the parsed hashes, and name
+  // each member that has no hash, since other targets drop it.
+  const verbatim = verbatimIntegrityOf(entry.integrity, node, emitSri(integrity))
+  if (verbatim !== undefined) context.verbatimIntegrity.set(node.id, verbatim)
+  if (unparseableSriMembers(entry.integrity).length > 0) {
+    context.diagnostics.push(invalidIntegrityDiagnostic('YARN_CLASSIC', node.id, entry.integrity, 'yarn-classic'))
+  }
   if (isEmptyIntegrity(integrity)) {
-    // The value is not a hash lockgraph can model, but it is still the lock's
-    // checksum line: keep it verbatim for same-format emit, and keep the entry's
-    // resolution (its `#<sha1>` fragment is yarn's other checksum).
-    context.diagnostics.push({
-      ...invalidIntegrityDiagnostic('YARN_CLASSIC', node.id, entry.integrity),
-      message: `integrity ${JSON.stringify(entry.integrity)} has no parseable hash; carried verbatim in yarn-classic output, dropped elsewhere`,
-    })
-    context.verbatimIntegrity.set(node.id, entry.integrity)
+    // Keep the entry's resolution too: its `#<sha1>` fragment is yarn's other checksum.
     if (canonicalResolution !== undefined) {
       context.builder.setTarball(
         { name: node.name, version: node.version, source: node.source },
@@ -1070,13 +1077,14 @@ function remapSidecar(
     : undefined
   // A verbatim integrity belongs to the bytes it was written for: an identity
   // rename keeps it, a version bump (new bytes) does not.
-  let verbatimIntegrity: Map<string, string> | undefined
+  let verbatimIntegrity: Map<string, VerbatimIntegrity> | undefined
   if (sidecar.verbatimIntegrity !== undefined) {
     verbatimIntegrity = new Map()
     for (const [oldId, value] of sidecar.verbatimIntegrity) {
       if (bumpedNodes.has(oldId)) continue
       const nextId = nextNodes.get(oldId)?.id ?? oldId
-      if (graph.getNode(nextId) !== undefined) verbatimIntegrity.set(nextId, value)
+      const next = graph.getNode(nextId)
+      if (next !== undefined) verbatimIntegrity.set(nextId, { ...value, name: next.name, version: next.version })
     }
   }
   return buildSidecar(
@@ -1833,7 +1841,10 @@ function appendClassicResolutionFields(
   const emitted = payload?.integrity !== undefined && native === undefined
     ? integrityBesideFragment(payload.integrity, resolved)
     : payload?.integrity
-  const integrity = (emitted && emitSri(emitted)) || context.emitSidecar?.verbatimIntegrity?.get(node.id)
+  const verbatim = context.emitSidecar?.verbatimIntegrity?.get(node.id)
+  const kept = verbatim !== undefined
+    && integrityForEmit(payload?.integrity && emitSri(payload.integrity), node, verbatim) === verbatim.raw
+  const integrity = kept ? verbatim.raw : emitted && emitSri(emitted)
   if (integrity !== undefined && integrity !== '') {
     lines.push(`  integrity ${integrity.includes(' ') ? `"${integrity}"` : integrity}`)
   }
@@ -2681,7 +2692,7 @@ function pruneSidecar(sidecar: YarnClassicSidecar, graph: Graph): YarnClassicSid
       if (reachableIds.has(nodeId)) unresolvedDeps.set(nodeId, refs.map(r => ({ ...r })))
     }
   }
-  let verbatimIntegrity: Map<string, string> | undefined
+  let verbatimIntegrity: Map<string, VerbatimIntegrity> | undefined
   if (sidecar.verbatimIntegrity !== undefined) {
     verbatimIntegrity = new Map([...sidecar.verbatimIntegrity].filter(([nodeId]) => reachableIds.has(nodeId)))
   }
@@ -2881,7 +2892,7 @@ function buildSidecar(
   entryGroups: Map<string, string[][]> | undefined = undefined,
   endsWithNewline: false | undefined = undefined,
   rootResolutions: Record<string, string> | undefined = undefined,
-  verbatimIntegrity: Map<string, string> | undefined = undefined,
+  verbatimIntegrity: Map<string, VerbatimIntegrity> | undefined = undefined,
 ): YarnClassicSidecar {
   const sidecar: YarnClassicSidecar = { entrySpecs }
   if (verbatimIntegrity !== undefined && verbatimIntegrity.size > 0) sidecar.verbatimIntegrity = new Map(verbatimIntegrity)

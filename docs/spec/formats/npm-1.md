@@ -93,6 +93,22 @@ this is only how npm-1 *carries* it.
   verbatim ([`_common.md` §3.0](./_common.md#30-algorithms-and-digest-encoding)).
 - A space-joined multi-algorithm SRI is preserved in full as a multiset
   ([`_common.md` §3.5](./_common.md#35-the-multi-hash-case-and-the-equivalence-rule)).
+- A value the model cannot reproduce — a member with no hash, such as a
+  truncated sha512 — is written back byte for byte at its own install path, so two
+  copies of one package keep their own values; `NPM_INVALID_INTEGRITY` names each
+  copy's value and what in it has no hash. Only npm-1 output carries it
+  ([`_common.md` §3.7](./_common.md#37-an-integrity-value-the-model-cannot-reproduce)).
+
+> **Measured** · npm 6.14.18 · 2026-12-12 · `npm ci` fails on an entry whose integrity
+> is a truncated sha512, invalid base64, or an unknown algorithm (short or full
+> length), and installs an entry with a bad member beside a valid one. The same
+> entries with no integrity install. `npm install` keeps every value as written.
+> lockgraph 0.10.1 dropped the value without a diagnostic.
+>
+> lockgraph 0.10.1 also wrote the first copy's integrity at every install path of a
+> package, so a copy written with another valid value lost it. Over the npm corpus,
+> per-path values move 343 npm-1 locks, every one closer to its input: install paths
+> whose integrity differs from the input fall from 21,562 to 8,767.
 
 ## Conversion inputs
 

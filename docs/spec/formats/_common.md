@@ -1148,6 +1148,57 @@ To verify a package against a carrier:
    — but only by this reproduction, never by relabelling a tarball SRI
    ([§3.4](#34-omit-never-fabricate)).
 
+### 3.7 An integrity value the model cannot reproduce
+
+`parseSri` keeps only members it can read as a hash. A member that has no hash is
+skipped: a sha512 whose base64 decodes to the wrong length, invalid base64, or an
+unknown algorithm shorter than 16 bytes. So a value with such a member does not come
+back byte for byte through `parseSri` and `emitSri`. Neither does a value that is
+spelled differently from `emitSri`'s spelling, such as missing base64 padding or an
+SRI `?options` suffix. `sriRoundTrips` decides which values these are.
+
+Such a value is still the entry's checksum. Each package manager either refuses to
+install an entry whose integrity it cannot verify, or keeps the value as written. An
+entry with no integrity at all installs unverified. A writer that drops the value
+therefore turns a refused install into an unverified one. The rule:
+
+- **Same format: written back byte for byte.** On a same-format round trip, each SRI
+  format writes the raw value back while the node's integrity is still the one it
+  parsed: same name, same version, and the parsed hashes unchanged. A refurbish or a
+  bump to new bytes changes those hashes, and the writer then emits the current value.
+  - npm-2 to npm-4 keep the native package entry, per install path.
+  - npm-1 keeps a `VerbatimIntegrity` record per install path, since two copies of one
+    package can carry different values.
+  - The pnpm formats and yarn-classic keep a `VerbatimIntegrity` record per node.
+  - bun replays its package tuple.
+- **Formats that share that state carry it too.** npm-2, npm-3 and npm-4 share the
+  native package entry; pnpm-v6 and pnpm-v9 share a sidecar; so do bun-text and
+  bun-text-v2. npm-1, pnpm-v5 and yarn-classic carry only their own.
+- **Any other target: dropped, and named first.** The parse reports
+  `<FORMAT>_INVALID_INTEGRITY` for each copy, naming the whole value or only the
+  members that have no hash, with `data: { integrity, unparseable }`. The message
+  names the formats that carry the value. The parseable members of a multi-hash value
+  travel as usual.
+
+The value is format state, like every other native carrier: a graph operation that
+detaches the format's state (`removeUnreachable`, `modify`) loses it, and the target
+reports that as `COMPLETENESS_ADAPTER_STATE_LOST`.
+
+> **Measured** · npm 6.14.18, 8.19.4, 11.21.3 · pnpm 7.33.7, 8.15.9, 10.34.9 ·
+> bun 1.3.14, 1.4.5 · 2026-12-12 · against a local registry serving `ms@2.1.3`,
+> with the package manager's own lock and one integrity value replaced. See each
+> format's Integrity section for what that package manager does. lockgraph 0.10.1:
+> - npm and pnpm dropped a value with no hash and, in a multi-hash value, the
+>   member without one. The multi-hash drop had no diagnostic, and npm-1 reported
+>   nothing at all.
+> - bun already wrote every case back.
+> - yarn-classic kept a value with no hash, but dropped a bad member beside a valid
+>   one, silently.
+>
+> In 1.57 million integrity values across 2,073 real npm, pnpm and bun locks, one has
+> no hash: npm's own test fixture `ancient-lockfile-invalid`. None is partly
+> unparseable or respelled.
+
 ---
 
 ## §4 Reserved vocabulary

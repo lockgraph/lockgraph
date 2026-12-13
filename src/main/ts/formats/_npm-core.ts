@@ -50,7 +50,7 @@ import { optimizeUnreachable } from './_optimize.ts'
 import { locateAuthoritativeRootNode, npmTopLevelRootName, rootManifestIdentity } from './_root-authority.ts'
 import { LockfileError } from '../api/errors.ts'
 import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
-import { parseSri, emitSriForRegistry, isEmptyIntegrity } from '../recipe/integrity.ts'
+import { parseSri, emitSriForRegistry, isEmptyIntegrity, sriRoundTrips, unparseableSriMembers } from '../recipe/integrity.ts'
 import {
   emitDropped as patchEmitDropped,
   emitWorkspaceResolved,
@@ -196,6 +196,10 @@ function packageEntryKeyNeedsNativeCarrier(
   siblings: readonly NpmPackageEntrySidecar[],
 ): boolean {
   if (key === 'name' || key === 'version' || key === 'link') return false
+  // An integrity the model cannot reproduce is named by NPM_INVALID_INTEGRITY at
+  // parse, with the formats that carry it. Reporting it here as adapter state as
+  // well would call it lost in npm-2, npm-3 and npm-4, which do carry it.
+  if (key === 'integrity' && typeof value === 'string' && !sriRoundTrips(value)) return false
   if (PACKAGE_ENTRY_DEPENDENCY_KEYS.has(key)
     && value !== null
     && typeof value === 'object'
@@ -862,6 +866,12 @@ function addInstalledPackageNodes(context: NpmParseContext): void {
     }
     pathToId.set(path, id)
     if (patch !== undefined) patchByPath.set(path, patch)
+    // Name every copy whose integrity has a member with no hash, not only the
+    // copy that supplies the node's payload: each one is lost outside the npm
+    // formats that keep the native package entry.
+    if (typeof entry.integrity === 'string' && unparseableSriMembers(entry.integrity).length > 0) {
+      diagnostics.push(invalidIntegrityDiagnostic('NPM', id, entry.integrity, NPM_INTEGRITY_CARRIERS))
+    }
 
     const existing = idToEntry.get(id)
     if (existing === undefined) {
@@ -1173,9 +1183,12 @@ function captureCanonicalPackageEntries(
     // key. A key the projection cannot emit AT ALL is another, and it needs no
     // sibling to be lost — `hasShrinkwrap`, `extraneous`, `devOptional` and any
     // npm key we have not modelled reach the emit with nowhere to come from.
+    // An integrity the canonical model cannot reproduce byte for byte is one more:
+    // its native value is the lock's checksum, and the projection would drop it.
     const carriesUnprojectableKey = Object.entries(entry.nativeEntry)
       .some(([key, value]) => !NODE_MODULES_ENTRY_KEYS.has(key)
-        || (RECORD_SHAPED_PAYLOAD_KEYS.has(key) && Array.isArray(value)))
+        || (RECORD_SHAPED_PAYLOAD_KEYS.has(key) && Array.isArray(value))
+        || (key === 'integrity' && typeof value === 'string' && !sriRoundTrips(value)))
     if (!differingNodeIds.has(entry.nodeId) && !isManifestPlacement && !carriesUnprojectableKey) {
       entries.delete(path)
     }
@@ -1243,6 +1256,10 @@ function sourceDiscriminatorOfNpmEntry(entry: NpmEntry): string | undefined {
   return sourceDiscriminatorOf(parseResolutionRecipe(entry.resolved, { sourceKind: 'npm-resolved' }))
 }
 
+// The formats that keep an npm-2/3/4 package entry's native integrity: they share
+// the native package-entry state, so a conversion among them writes it back.
+const NPM_INTEGRITY_CARRIERS = 'npm-2, npm-3 and npm-4'
+
 function tarballPayloadOf(
   entry: NpmEntry,
   subject: string,
@@ -1253,12 +1270,11 @@ function tarballPayloadOf(
 ): TarballPayload {
   const payload: TarballPayload = {}
   if (entry.integrity !== undefined) {
+    // A value with a member that parses to no hash is kept verbatim by the
+    // native package entry (see the retention in captureCanonicalPackageEntries);
+    // the parse loop names it once per install path.
     const integrity = parseSri(entry.integrity, 'sri')
-    if (isEmptyIntegrity(integrity)) {
-      diagnostics.push(invalidIntegrityDiagnostic('NPM', subject, entry.integrity))
-    } else {
-      payload.integrity = integrity
-    }
+    if (!isEmptyIntegrity(integrity)) payload.integrity = integrity
   }
   // npm tolerates a legacy ARRAY `engines` (`["node >= 0.8.0"]`). Spreading it
   // into the record-shaped canonical field turns it into `{"0": "node >= 0.8.0"}`

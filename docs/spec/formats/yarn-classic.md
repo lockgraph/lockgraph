@@ -100,8 +100,12 @@ this is only how yarn-classic *carries* it.
 An `integrity` value that parses to no hash (a SHA-512 whose base64 decodes to 63 or
 65 bytes) is still the entry's checksum line, and it is kept: a yarn-classic emit
 writes it back verbatim, and the entry keeps its `resolved` line, whose `#<sha1>` is
-yarn's other checksum. `YARN_CLASSIC_INVALID_INTEGRITY` still warns, and a target
-that cannot hold the raw value drops it.
+yarn's other checksum. So is a multi-hash value with a member that has no hash, and
+any value the model cannot reproduce byte for byte
+([`_common.md` §3.7](./_common.md#37-an-integrity-value-the-model-cannot-reproduce)):
+it is written back while the node's integrity is still the one parsed.
+`YARN_CLASSIC_INVALID_INTEGRITY` names what has no hash, and a target that cannot
+hold the raw value drops it.
 
 > **Measured** · Yarn 1.22.22 · 2026-12-07 · against a local registry, an entry whose
 > SHA-512 decodes to 65 bytes fails both `install --frozen-lockfile` and a plain
@@ -111,6 +115,10 @@ that cannot hold the raw value drops it.
 > value and the entry's `resolved` line, turning a refused install into an
 > unchecked one (three fixtures: `detect/yarn-classic-headerless`, and the
 > `hahazexia-scan2findimgs` and `magento-pwa-studio` local-dependency reductions).
+>
+> lockgraph 0.10.1 · 2026-12-12 · a value with a bad member beside a valid one
+> (`"sha512-… sha1-AAAA"`) lost the bad member on a yarn-classic round trip, with no
+> diagnostic.
 
 - **`integrity` field (SRI, `origin: 'sri'`).** Each entry's `integrity`
   value is a Subresource-Integrity string parsed with `parseSri(…, 'sri')`.

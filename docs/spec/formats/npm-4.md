@@ -75,7 +75,7 @@ Inherits [`npm-3`](./npm-3.md), with native per-node patches added.
 | Feature | Supported | Notes |
 |---------|:---------:|-------|
 | Project root / workspaces | ✓ | packages-only install-path map |
-| Tarball integrity | ✓ | normal package `integrity` SRI |
+| Tarball integrity | ✓ | normal package `integrity` SRI; a value the model cannot reproduce is written back byte for byte, as in [npm-2](./npm-2.md#integrity) |
 | Native patch | ✓ | `patched: { integrity, path }` |
 | Manifest-extension evidence | ✓ | root fingerprints plus per-entry applied provenance |
 | Cross-PM patch synthesis | ✗ | native raw-integrity carrier cannot be derived from canonical identity alone |

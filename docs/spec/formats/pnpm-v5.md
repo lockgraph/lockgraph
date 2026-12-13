@@ -98,6 +98,20 @@ this is only how pnpm *carries* it.
   `tarball:` URL is needed or emitted for the npm-registry default).
 - A space-joined multi-algorithm SRI is preserved in full as a multiset
   ([`_common.md` §3.5](./_common.md#35-the-multi-hash-case-and-the-equivalence-rule)).
+- A value the model cannot reproduce — a member with no hash, such as a
+  truncated sha512 — is written back byte for byte through the node sidecar, and
+  `PNPM_INVALID_INTEGRITY` names what has no hash
+  ([`_common.md` §3.7](./_common.md#37-an-integrity-value-the-model-cannot-reproduce)).
+  Only pnpm-v5 output carries it; pnpm-v6 and pnpm-v9 carry each other's.
+  For a registry package the integrity is the whole `resolution`, so dropping it
+  drops the resolution too.
+
+> **Measured** · pnpm 7.33.7 · 2026-12-12 · a frozen install fails on an entry whose
+> integrity is a truncated sha512, invalid base64, or an unknown algorithm (short or
+> full length), the same way it fails on a wrong digest, and installs one with a bad
+> member beside a valid one. `pnpm install` keeps every value as written. lockgraph
+> 0.10.1 dropped the value and with it the `resolution` line, and pnpm then crashed
+> on the entry (`Cannot use 'in' operator to search for 'directory' in undefined`).
   This carry shape is identical across pnpm-v5 / v6 / v9.
 
 ## Conversion inputs

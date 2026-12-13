@@ -8,6 +8,7 @@
 // 454 canonical-mapping rule.
 
 import type { Diagnostic, EdgeTriple, Graph, NodeId } from '../graph.ts'
+import { unparseableSriMembers } from './integrity.ts'
 
 /**
  * F1 integrity parse-side diagnostic factory — emitted when present integrity
@@ -24,12 +25,24 @@ export function invalidIntegrityDiagnostic(
   prefix:        string,
   subject:       NodeId,
   rawIntegrity:  string,
+  carriedIn?:    string,
 ): Diagnostic {
+  // Name exactly what has no hash: the whole value, or the members of a
+  // multi-hash value that parse to nothing while the others survive. `carriedIn`
+  // is the format whose writer puts the raw value back; any other target loses it.
+  const unparseable = unparseableSriMembers(rawIntegrity)
+  const members = rawIntegrity.trim().split(/\s+/).filter(member => member !== '')
+  const what = unparseable.length === members.length
+    ? `integrity ${JSON.stringify(rawIntegrity)} has no parseable hash`
+    : `integrity ${JSON.stringify(rawIntegrity)}: ${unparseable.map(member => JSON.stringify(member)).join(', ')} ${unparseable.length === 1 ? 'has' : 'have'} no parseable hash`
   return {
     code:     `${prefix}_INVALID_INTEGRITY`,
     severity: 'warning',
     subject,
-    message:  `integrity ${JSON.stringify(rawIntegrity)} has no parseable hash; dropping`,
+    message:  carriedIn === undefined
+      ? `${what}; dropping`
+      : `${what}; carried verbatim in ${carriedIn} output, dropped elsewhere`,
+    data:     { integrity: rawIntegrity, unparseable },
   }
 }
 

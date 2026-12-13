@@ -80,7 +80,15 @@ accepted), parsed/emitted via the shared `_npm-core.ts`
 (`parseSri` / `emitSri`) under the
 [`_common.md` §3 model](./_common.md#3-integrity-model). v3 drops the legacy
 `dependencies` mirror, so each package's integrity appears **once**, in
-`packages`.
+`packages`. A value the model cannot reproduce is written back byte for byte, as
+in npm-2.
+
+> **Measured** · npm 11.21.3 · 2026-12-12 · `npm ci` refuses an entry whose integrity
+> is a truncated sha512 (`EINTEGRITY`, after 140 s of retries) or invalid base64,
+> installs one with a short unknown algorithm, a full-length unknown algorithm, or a
+> bad member beside a valid one, and installs the same entry with no integrity in
+> 0.3 s. `npm install` keeps every value as written. lockgraph 0.10.1 dropped the
+> value, so `npm ci` installed its output unverified.
 
 ## Conversion inputs
 

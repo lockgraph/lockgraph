@@ -50,7 +50,13 @@ import {
   type TarballPayload,
 } from '../graph.ts'
 import { LockfileError } from '../api/errors.ts'
-import { parseSri, emitSriForRegistry, isEmptyIntegrity } from '../recipe/integrity.ts'
+import {
+  emitSriForRegistry,
+  integrityForEmit,
+  isEmptyIntegrity,
+  parseSri,
+  unparseableSriMembers,
+} from '../recipe/integrity.ts'
 import {
   NPM_EDGE_RANGE_ATTR,
   cmpStr,
@@ -68,7 +74,7 @@ import {
   mergeUnknownTopLevel,
   unknownTopLevelSubjects,
 } from './_unknown-top-level.ts'
-import { emitDropped as patchEmitDropped, emitDropped as recipeEmitDropped } from '../recipe/diagnostics.ts'
+import { emitDropped as patchEmitDropped, emitDropped as recipeEmitDropped, invalidIntegrityDiagnostic } from '../recipe/diagnostics.ts'
 import {
   isYarnBerryLocator,
   parse as parseResolutionRecipe,
@@ -137,6 +143,8 @@ interface Npm1ParseContext {
   readonly edgeRanges: Map<string, string>
   readonly edgeDeclaredNames: Map<string, string>
   readonly seenIds: Set<string>
+  /** Per node, the integrity the writer derives from the node's hashes (the first copy's). */
+  readonly canonicalIntegrity: Map<string, string | undefined>
   readonly parentScopes: Array<Record<string, Npm1Entry>>
   readonly rootId: string
 }
@@ -336,6 +344,7 @@ function createNpm1ParseContext(lf: Npm1Lockfile, options: Npm1ParseOptions): Np
     builder,
     diagnostics: [],
     nodeSidecar: new Map<string, NpmFlatSidecar>(),
+    canonicalIntegrity: new Map<string, string | undefined>(),
     edgeRanges: new Map<string, string>(),
     edgeDeclaredNames: new Map<string, string>(),
     seenIds: new Set<string>(),
@@ -369,6 +378,7 @@ function addNpm1TreeEntry(
   }
   const identity = npm1EntryIdentity(context, declaredName, entry.version, entry, frame.parentPath)
   addNpm1EntryNode(context, declaredName, entry, identity)
+  recordNpm1PathIntegrity(context, entry, identity, declaredName)
   const flags = updateNpm1EntrySidecar(context, entry, identity, frame)
   addNpm1EntryEdges(context, frame.deps!, entry, identity)
   context.parentScopes.push(frame.deps!)
@@ -445,12 +455,40 @@ function addNpm1EntryNode(
   if (identity.source !== undefined) node.source = identity.source
   context.builder.addNode(node)
   const payload = npm1TarballPayload(context, entry, identity, declaredName)
+  context.canonicalIntegrity.set(identity.id, emitSriForRegistry(payload.integrity, payload.nativeResolution))
   if (Object.keys(payload).length > 0) {
     context.builder.setTarball(
       { name: declaredName, version: identity.version, source: identity.source },
       payload,
     )
   }
+}
+
+// npm-1 writes each copy of a package at its own install path, and two copies of
+// one node can carry different integrity values. The node holds the first copy's
+// hashes; a copy whose written value differs from what the writer derives from
+// them keeps its own value for that path. Each copy whose value has a member with
+// no hash is named, since only npm-1 output carries it.
+function recordNpm1PathIntegrity(
+  context: Npm1ParseContext,
+  entry: Npm1Entry,
+  identity: Npm1EntryIdentity,
+  declaredName: string,
+): void {
+  if (typeof entry.integrity !== 'string') return
+  if (unparseableSriMembers(entry.integrity).length > 0) {
+    context.diagnostics.push(invalidIntegrityDiagnostic('NPM', identity.id, entry.integrity, 'npm-1'))
+  }
+  const canonical = context.canonicalIntegrity.get(identity.id)
+  if (entry.integrity === canonical) return
+  const sc = ensureSidecar(context.nodeSidecar, identity.id)
+  sc.integrityByPath ??= new Map()
+  sc.integrityByPath.set(identity.installPath, Object.freeze({
+    raw: entry.integrity,
+    name: declaredName,
+    version: identity.version,
+    canonical,
+  }))
 }
 
 function npm1TarballPayload(
@@ -1090,7 +1128,7 @@ function buildEntry(
     }
   }
   if (!/^(git[+:]|github:)/.test(entry.version ?? '')) {
-    const sri = emitSriForRegistry(tarball?.integrity, native)
+    const sri = integrityForEmit(emitSriForRegistry(tarball?.integrity, native), node, nodeSide?.integrityByPath?.get(installPath))
     if (sri !== undefined) entry.integrity = sri
   }
   if (nodeSide?.dev === true) entry.dev = true

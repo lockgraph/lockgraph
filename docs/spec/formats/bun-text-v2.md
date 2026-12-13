@@ -59,6 +59,18 @@ Grammar, key schedule, positional `packages` tuples, integrity model, quirks,
 degradation rules and conversion inputs are [`bun-text`](./bun-text.md)'s, unchanged.
 This document records only what differs.
 
+## Integrity
+
+The model and its carrier are bun-text's. bun 1.4 reads a malformed value
+differently.
+
+> **Measured** · bun 1.4.5 · 2026-12-12 · `bun install --frozen-lockfile` refuses an
+> entry whose integrity is a truncated sha512 (`Integrity check failed`), and
+> refuses invalid base64 or an unknown algorithm while reading the lock
+> (`Unsupported or malformed integrity`). It installs a bad member beside a valid
+> one; `bun install` rewrites that value to the valid hash alone. lockgraph writes
+> every case back byte for byte, as in bun-text.
+
 ## Pinned oracle
 
 `pm-bun-v2` = `bun@1.4.5`, alongside `bun` = `1.3.14` which writes generation 1 and is

@@ -61,7 +61,13 @@ expressiveness change.
 Identical to [pnpm-v5](./pnpm-v5.md#integrity): each `packages` entry carries
 `resolution: { integrity: sha512-… }` (`origin: 'sri'`, tarball digest),
 parsed/emitted via the shared `_pnpm-flat-core.ts` (`parseSri` / `emitSri`)
-under the [`_common.md` §3 model](./_common.md#3-integrity-model).
+under the [`_common.md` §3 model](./_common.md#3-integrity-model). A value the
+model cannot reproduce is written back byte for byte, as in pnpm-v5.
+
+> **Measured** · pnpm 8.15.9 · 2026-12-12 · a frozen install fails on an entry whose
+> integrity is a truncated sha512, invalid base64, an unknown algorithm, or a bad
+> member beside a valid one. `pnpm install` keeps every value as written. lockgraph
+> 0.10.1 dropped the value and the `resolution` line, and pnpm crashed on the result.
 
 ## Conversion inputs
 
