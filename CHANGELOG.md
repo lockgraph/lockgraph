@@ -1,3 +1,12 @@
+## [0.10.2](https://github.com/lockgraph/lockgraph/compare/v0.10.1...v0.10.2) (2026-12-13)
+
+### Fixes & improvements
+* fix(npm-1): resolve requires from the entry's own nested dependencies first, as npm does ([44684ae](https://github.com/lockgraph/lockgraph/commit/44684ae2728cddafbafaad2874a7f637e0c6c662))
+* fix(npm-1): write each copy's requires and from as the input had them ([a615835](https://github.com/lockgraph/lockgraph/commit/a6158356de3668e28f916422168b8a4a947fbdda))
+* fix(npm-1): write each copy's bundled, dev, optional and resolved as the input had them ([71fc6e5](https://github.com/lockgraph/lockgraph/commit/71fc6e52b6fa43fb7c6918278396f8f482257c71))
+* fix(npm-1): write bundled copies without an invented integrity or resolved and name a dropped git integrity ([84d5d2c](https://github.com/lockgraph/lockgraph/commit/84d5d2ccbeb06a7931230c7c2fa54301aef33dcc))
+* fix(formats): keep an unparseable integrity verbatim in npm, pnpm, bun and yarn-classic locks ([168cceb](https://github.com/lockgraph/lockgraph/commit/168cceb06799a0c79fb84dde16153b0f18cfff5f))
+
 ## [0.10.1](https://github.com/lockgraph/lockgraph/compare/v0.10.0...v0.10.1) (2026-12-12)
 
 ### Fixes & improvements
