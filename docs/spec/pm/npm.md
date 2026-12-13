@@ -255,6 +255,16 @@ node_modules/
   `node_modules`. This makes npm trees **non-deterministic in shape** but
   **deterministic in resolution** (every find-up still lands on the intended
   version).
+- **Find-up order.** A package's dependency resolves to the nearest copy: the
+  package's own `node_modules` first, then its parent directory's, then each
+  ancestor's, up to the project root. A lockfile records the tree, not the
+  edges, so a reader reconstructs each edge in this order. In lockfile v1 the
+  tree is the nested `dependencies` object, and an entry's own nested
+  `dependencies` are its own `node_modules`. npm 6 installs exactly the tree the
+  lock records, and Node resolves the installed tree in this order. lockgraph's
+  npm-1 reader binds `requires` this way; see
+  [npm-1 Quirks](../formats/npm-1.md#quirks) for the measured corpus and install
+  comparison.
 - **`bundleDependencies`** are *not* re-resolved — they ship inside the
   depender's own tarball and npm unpacks them in place (`inBundle: true` /
   `bundled: true` markers in the lock).

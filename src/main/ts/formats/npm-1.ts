@@ -628,7 +628,7 @@ function addNpm1EntryEdges(
   const requires = collectRequires(entry)
   if (requires === undefined) return
   for (const [reqName, range] of Object.entries(requires).sort((a, b) => cmpStr(a[0], b[0]))) {
-    const target = resolveTreeTarget(reqName, identity.installPath, deps, context.parentScopes)
+    const target = resolveTreeTarget(reqName, entry.dependencies, deps, context.parentScopes)
     if (target === undefined) {
       context.diagnostics.push({
         code: 'NPM_UNRESOLVED_DEP',
@@ -809,24 +809,22 @@ function isUrlLikeVersion(version: string): boolean {
     || version.startsWith('file:')
 }
 
-// Resolve a `requires` target to the closest hoisted parent. The
-// resolution chain mirrors npm v6's `findDependency`: try current scope
-// first, then walk ancestor scopes outward. Returns the matched NodeId
-// or undefined.
+// Resolve a `requires` target the way npm does: the entry's own nested
+// `dependencies` first, then the scope the entry sits in, then each ancestor
+// scope up to the top level. The first copy with a usable identity wins.
+// Returns the matched NodeId or undefined.
 function resolveTreeTarget(
   name: string,
-  _installPath: string,
+  ownDeps: Record<string, Npm1Entry> | undefined,
   currentDeps: Record<string, Npm1Entry>,
   parentScopes: Array<Record<string, Npm1Entry>>,
 ): string | undefined {
-  const current = currentDeps[name]
-  const currentTarget = current === undefined ? undefined : npm1EntryTargetId(name, current)
-  if (currentTarget !== undefined) return currentTarget
-  for (let i = parentScopes.length - 1; i >= 0; i--) {
-    const scope = parentScopes[i]
-    if (scope === undefined) continue
-    const entry = scope[name]
-    const target = entry === undefined ? undefined : npm1EntryTargetId(name, entry)
+  const scopes = [ownDeps, currentDeps, ...parentScopes.slice().reverse()]
+  for (const scope of scopes) {
+    const entry = scope?.[name]
+    const target = entry === undefined || entry === null || typeof entry !== 'object'
+      ? undefined
+      : npm1EntryTargetId(name, entry)
     if (target !== undefined) return target
   }
   return undefined

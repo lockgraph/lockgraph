@@ -738,6 +738,59 @@ describe('parse', () => {
     expect(graph.out('react@18.2.0', 'dep').some(e => e.dst.startsWith('nope@'))).toBe(false)
   })
 
+  it('resolves a dependency to the entry\'s own nested copy before a top-level one', () => {
+    const lock = v1Lock({
+      dependencies: {
+        a: {
+          version: '1.0.0',
+          requires: { b: '^1.0.0' },
+          dependencies: { b: { version: '1.0.0' } },
+        },
+        b: { version: '2.0.0' },
+      },
+    })
+    const graph = parse(lock)
+    expect(graph.out('a@1.0.0', 'dep').map(e => e.dst)).toEqual(['b@1.0.0'])
+  })
+
+  it('resolves a dependency to the entry\'s own nested copy when no other copy exists', () => {
+    const lock = v1Lock({
+      dependencies: {
+        a: {
+          version: '1.0.0',
+          requires: { b: '^1.0.0' },
+          dependencies: { b: { version: '1.0.0' } },
+        },
+      },
+    })
+    const graph = parse(lock)
+    expect(graph.out('a@1.0.0', 'dep').map(e => e.dst)).toEqual(['b@1.0.0'])
+    expect(graph.diagnostics().filter(d => d.code === 'NPM_UNRESOLVED_DEP')).toHaveLength(0)
+  })
+
+  it('resolves a dependency through each ancestor scope, nearest first', () => {
+    // a > b > c requires d. The copy of d under a is nearer than the top-level one.
+    const lock = v1Lock({
+      dependencies: {
+        a: {
+          version: '1.0.0',
+          requires: { b: '1.0.0' },
+          dependencies: {
+            b: {
+              version: '1.0.0',
+              requires: { c: '1.0.0' },
+              dependencies: { c: { version: '1.0.0', requires: { d: '^1.0.0' } } },
+            },
+            d: { version: '1.0.0' },
+          },
+        },
+        d: { version: '2.0.0' },
+      },
+    })
+    const graph = parse(lock)
+    expect(graph.out('c@1.0.0', 'dep').map(e => e.dst)).toEqual(['d@1.0.0'])
+  })
+
   it('captures an entry\'s peerDependencies into the sidecar', () => {
     // npm v5/v6 lockfiles can carry peerDependencies inside an entry; the
     // parser stashes it (elided on emit). We prove capture via enrich, which

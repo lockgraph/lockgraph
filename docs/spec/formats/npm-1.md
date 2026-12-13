@@ -234,6 +234,24 @@ Mostly self-contained: the lockfile encodes the full hoisted tree.
   writes it back at its install path, and the entry's `integrity` beside it is
   retained. Any other non-string `resolved` is also treated as absent but
   reports `NPM_BAD_ENTRY` against the entry's install path.
+- A `requires` entry binds to the nearest installed copy, in npm's order: the
+  entry's own nested `dependencies` first, then the `dependencies` the entry sits
+  in, then each ancestor's, up to the top level. A nested copy under the entry
+  itself therefore wins over a sibling or top-level copy of another version, and
+  binds the edge even when no other copy exists. The npm-1 writer reads the
+  written tree in the same order when it computes per-copy flags.
+
+  > **Measured** · npm 6.14.18 · 2026-12-13 · npm-1 corpus (1,004 locks) and seven
+  > locks installed with `npm ci`. A resolver that began at the entry's siblings
+  > bound 90,743 of 985,666 distinct edges to another copy or dropped them, in 927
+  > locks, and reported 7,258 unresolved `requires` entries. Binding in npm's order
+  > gives 985,666 of 985,666 and 60 unresolved entries, all in one lock that lacks
+  > those packages at every scope. Against the tree npm 6 installed, every edge the
+  > lock decides matches (165 of 165, 9 of 9, 5 of 5, 1,301 of 1,301, 952 of 952,
+  > 2,207 of 2,207 and 2,592 of 2,592; the deepest lock nests ten levels).
+  > Packages installed from a bundled tarball that the lock does not record, and
+  > `requires` entries the installed `package.json` does not declare, are not
+  > decidable from the lock and are not counted.
 - An entry in `requires` that cannot bind to any installed node is not an edge,
   but it is still a native declaration. Parse emits `NPM_UNRESOLVED_DEP` and
   retains the owner, dependency name, and range; stringify merges that fact
