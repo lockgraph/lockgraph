@@ -370,16 +370,14 @@ export interface NpmFlatSidecar {
    * identity still matches Node.patch. */
   patched?: Readonly<{ integrity: string; path: string }>
   patchIdentity?: string
+  /** npm-1 only, keyed by install path: each copy as the input wrote it. npm-2 to
+   * npm-4 keep the native package entry instead. */
+  copyByPath?: Map<string, Npm1CopyRecord>
   /** npm-1 only, keyed by install path: the integrity a copy was written with,
    * or `raw: undefined` for none, when it differs from what the writer would put
    * there by default (a member with no parseable hash, a value that differs
    * between copies, a bundled copy's absence). `canonical` is the node's integrity
-   * at parse; the record applies while it is unchanged. npm-2 to npm-4 keep the
-   * native package entry instead. */
-  /** npm-1 only: the install paths the input held as bundled copies, and whether
-   * each carried `resolved`. The writer gives a bundled copy no integrity unless
-   * the copy had one, and no `resolved` unless the copy had one. */
-  bundledPaths?: Map<string, Readonly<{ resolved: boolean }>>
+   * at parse; the record applies while it is unchanged. */
   integrityByPath?: Map<string, Readonly<{
     raw: string | undefined
     name: string
@@ -391,6 +389,22 @@ export interface NpmFlatSidecar {
   packageExtensionsApplied?: unknown
   npmExtensionApplied?: unknown
 }
+
+/**
+ * One npm-1 copy's per-path fields, verbatim: `undefined` is an absent field, and
+ * any other value (a non-boolean flag, `"resolved": false`) is written back as read.
+ * The writer replays the flags while the node keeps `name` and `version`, and
+ * `resolved` while the node's resolution is also still `nodeResolved`.
+ */
+export type Npm1CopyRecord = Readonly<{
+  name: string
+  version: string
+  bundled: unknown
+  dev: unknown
+  optional: unknown
+  resolved: unknown
+  nodeResolved: string | undefined
+}>
 
 /** Native `packages[path]` state whose meaning belongs to one physical
  * installation path rather than to the canonical package identity. */

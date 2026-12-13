@@ -46,14 +46,16 @@ describe('parse', () => {
     expect(graph.tarballOf(id)?.integrity).toBeDefined()
   })
 
-  it.each(RESOLVED_FALSE)('round-trips %s without re-emitting a bogus `resolved`', name => {
+  // npm 6 keeps the marker when it rewrites these locks, so a same-format
+  // round trip replays it on the copy that had it and invents no URL.
+  it.each(RESOLVED_FALSE)('round-trips %s with `"resolved": false` as the input wrote it', name => {
     const graph = parse(lock(name), 'npm-1')
     const out = JSON.parse(stringify(graph, 'npm-1')) as {
       dependencies: Record<string, { resolved?: unknown; dependencies?: Record<string, { resolved?: unknown }> }>
     }
     const flat = out.dependencies['ansi-regex']
     const nested = out.dependencies['fsevents']?.dependencies?.['ansi-regex']
-    expect((flat ?? nested)?.resolved).toBeUndefined()
+    expect((flat ?? nested)?.resolved).toBe(false)
   })
 
   it('parses npm-cli-workspace-simple-reduced, whose root `workspaces` uses the object form', () => {

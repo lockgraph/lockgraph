@@ -1,0 +1,7 @@
+{
+  "name": "flags-probe",
+  "version": "1.0.0",
+  "dependencies": { "ms": "2.1.3", "@isaacs/testing-bundledeps": "1.0.0" },
+  "devDependencies": { "debug": "4.3.4", "chalk": "4.1.2" },
+  "optionalDependencies": { "supports-color": "7.2.0", "is-number": "7.0.0" }
+}

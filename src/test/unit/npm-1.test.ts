@@ -1195,3 +1195,94 @@ describe('optimize', () => {
     expect(result.graph.getNode('ms@2.1.3')).toBeDefined()
   })
 })
+
+describe('npm-1 — per-copy fields', () => {
+  // npm 6 writes `bundled`, `dev`, `optional` and `resolved` on each copy at its own
+  // install path, and two copies of one package can differ in each.
+  type Copy = { bundled?: unknown, dev?: unknown, optional?: unknown, resolved?: unknown, dependencies?: Record<string, Copy> }
+  const copyFields = (lock: string): Map<string, Copy> => {
+    const out = new Map<string, Copy>()
+    const walk = (deps: Record<string, Copy> | undefined, prefix: string): void => {
+      for (const [name, entry] of Object.entries(deps ?? {})) {
+        const { bundled, dev, optional, resolved } = entry
+        out.set(`${prefix}/${name}`, { bundled, dev, optional, resolved })
+        walk(entry.dependencies, `${prefix}/${name}`)
+      }
+    }
+    walk(JSON.parse(lock).dependencies, '')
+    return out
+  }
+  const reg = (name: string, version: string, scheme = 'https'): string =>
+    `${scheme}://registry.npmjs.org/${name}/-/${name}-${version}.tgz`
+  const lockOf = (dependencies: Record<string, unknown>): string =>
+    JSON.stringify({ name: 'x', version: '0.0.0', lockfileVersion: 1, requires: true, dependencies }, null, 2) + '\n'
+
+  it('writes each copy\'s flags and `resolved` as the input copy had them', () => {
+    const input = lockOf({
+      'a-dev': {
+        version: '1.0.0', resolved: reg('a-dev', '1.0.0'), integrity: sriOf('a-dev'), dev: true,
+        requires: { ms: '2.0.0' },
+        // Another copy of `ms`, dev-only, written with an `http` URL.
+        dependencies: { ms: { version: '2.0.0', resolved: reg('ms', '2.0.0', 'http'), integrity: MS_SRI, dev: true } },
+      },
+      fsevents: {
+        version: '1.2.13', resolved: reg('fsevents', '1.2.13'), integrity: sriOf('fsevents'), optional: true,
+        requires: { nan: '2.0.0' },
+        dependencies: { nan: { version: '2.0.0', bundled: true, optional: true } },
+      },
+      ms: { version: '2.0.0', resolved: reg('ms', '2.0.0'), integrity: MS_SRI },
+      nan: { version: '2.0.0', resolved: reg('nan', '2.0.0'), integrity: sriOf('nan') },
+      odd: { version: '1.0.0', resolved: false, integrity: sriOf('odd') },
+    })
+    expect(copyFields(stringify(parse(input)))).toEqual(copyFields(input))
+  })
+
+  it('replays a flag written with a non-boolean value as it was written', () => {
+    const input = lockOf({
+      bundler: {
+        version: '1.2.3', resolved: reg('bundler', '1.2.3'), integrity: sriOf('bundler'),
+        requires: { a: '' },
+        dependencies: { a: { version: '1.2.3', resolved: reg('a', '1.2.3'), integrity: sriOf('a'), bundled: 'true' } },
+      },
+    })
+    expect(copyFields(stringify(parse(input)))).toEqual(copyFields(input))
+  })
+
+  it('writes the flags npm 6 writes for a lock converted from npm-3', () => {
+    // Fixture: one project written by npm 6 and by npm 11. A converted lock has no
+    // npm-1 copies, so each copy's flags come from how the tree reaches it.
+    const flags = src.npmFlags
+    const copies = (lock: string): Array<[string, Copy]> => {
+      const out: Array<[string, Copy]> = []
+      const walk = (deps: Record<string, Copy & { version: string, integrity?: string }> | undefined): void => {
+        for (const [name, entry] of Object.entries(deps ?? {})) {
+          out.push([`${name}@${entry.version}`, {
+            bundled: entry.bundled, dev: entry.dev, optional: entry.optional,
+            resolved: entry.resolved === undefined ? undefined : 'written',
+            ...entry.integrity === undefined ? {} : { integrity: 'written' },
+          } as Copy])
+          walk(entry.dependencies as typeof deps)
+        }
+      }
+      walk(JSON.parse(lock).dependencies)
+      return out
+    }
+    const npm6 = copies(flags('npm-1.lock'))
+    const converted = copies(stringify(parseV3(flags('npm-3.lock'))))
+    // Placement is not compared: the converted lock places each package once. A
+    // package npm 6 writes once must carry the same flags; every bundled copy must
+    // be the same package and carry `bundled` alone.
+    const once = (list: Array<[string, Copy]>): Map<string, Copy> => new Map(
+      list.filter(([key]) => npm6.filter(([other]) => other === key).length === 1),
+    )
+    expect(once(converted)).toEqual(once(npm6))
+    const bundled = (list: Array<[string, Copy]>): Array<[string, Copy]> =>
+      list.filter(([, copy]) => copy.bundled !== undefined).sort(([a], [b]) => a.localeCompare(b))
+    expect(bundled(converted)).toEqual(bundled(npm6))
+  })
+})
+
+const src = {
+  npmFlags: (name: string): string =>
+    readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../resources/fixtures/npm-flags', name), 'utf8'),
+}

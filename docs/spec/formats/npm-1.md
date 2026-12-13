@@ -116,14 +116,12 @@ this is only how npm-1 *carries* it.
   is per install path, so on a same-format round trip each copy keeps its own value,
   or its absence. A regular copy of a package that is bundled elsewhere carries the
   package's integrity, including after a refurbish changes it.
-- The same per-path rule holds for `resolved`: a bundled copy gets it only if the
-  input copy had one, as npm writes it.
 - A bundled copy carries no `integrity` and no `resolved`. The package's integrity and
   resolution come from the first copy that has an integrity, or from the first copy
   read when none has one. A conversion to another format then keeps both. The
-  `bundled` flag does not decide this: the writer marks every copy of a package that
-  is bundled anywhere with `"bundled": true`, so a regular copy can read back flagged
-  as bundled and must still supply the package's integrity.
+  `bundled` flag does not decide this: a lock can flag a copy `bundled` and still
+  give it an integrity (2 of the 45,424 bundled copies in the corpus, both in one npm
+  arborist test fixture), and that copy supplies it.
 - A **git dependency** (`"version": "git://…#<sha>"`) is written without `integrity`,
   as npm 6 writes it. When the graph carries one, it is dropped and named:
   `NPM_GIT_INTEGRITY_OMITTED` (info) gives the value and the install path. A dropped
@@ -134,6 +132,53 @@ this is only how npm-1 *carries* it.
 > 9,043 bundled copies in 336 locks, where npm 6 writes none. The only other integrity
 > difference was the git case above (2 paths, 1 lock). Both are measured against
 > `npm install --package-lock-only` in [npm](../pm/npm.md#integrity-verification).
+
+## Per-copy fields
+
+npm 6 writes `bundled`, `dev`, `optional` and `resolved` on each copy at its own
+install path, and two copies of one package can differ in each of them.
+
+- **Same-format replay.** Each copy's four fields are written back as the input had
+  them, keyed by install path: a flag the copy lacked is not added, a flag it had is
+  not removed, and one copy's `resolved` is never written onto another (an `http` and
+  an `https` URL for one package stay apart). Values are verbatim, including
+  `"resolved": false` and a non-boolean flag such as `"bundled": "true"`.
+- The flags replay while the node at that path keeps the name and version it had at
+  parse. `resolved` replays while the node's resolution is also unchanged; after a
+  refurbish changes it, the copy takes the node's new `resolved`.
+- A node parsed from npm-1 but written at a path that had no copy keeps the flags
+  its copies had.
+- **Any other tree** (a lock converted from another format, or a node added since
+  parse) gets the flags npm 6 writes, computed per copy from how the written tree
+  reaches it:
+  - `dev` when no path from the root reaches the copy except through a dev
+    dependency;
+  - `optional` when no path reaches it through regular dependencies alone;
+  - `bundled` when its parent bundles it (`bundleDependencies`, or a `bundled`
+    edge), or its parent is itself bundled. A bundled copy gets no `integrity` and
+    no `resolved`.
+
+  A copy reachable through both a dev and an optional dependency carries neither
+  flag.
+
+> **Measured** · npm 6.14.18, npm 11.21.3 · 2026-12-13 · one project
+> (`src/test/resources/fixtures/npm-flags`) with a production dependency, dev
+> dependencies with their own dependencies, an optional dependency, a package that
+> is both an optional dependency and a dependency of the dev-only `chalk`, and a
+> bundling dependency. npm 6 writes `supports-color` and `has-flag` with neither
+> flag (npm 11 writes `devOptional`), the dev subtree `dev`, the optional
+> dependency `optional`, and the bundled copies `bundled` alone. lockgraph's
+> npm-3 → npm-1 conversion of npm 11's lock writes the same flags on every package
+> npm 6 writes once, and the same bundled copies.
+>
+> Over the 1,004 npm-1 corpus locks, a same-format round trip that wrote one set of
+> flags per package added `bundled` on 25,371 copies, `optional` on 41,457 and
+> `dev` on 10,491, and wrote another copy's `resolved` (or none) on 415. With
+> per-copy replay, these four fields differ from the input in 0 install paths.
+
+The converted placement itself is not npm 6's: a converted lock places each package
+once and does not hoist a dependency of a non-root package, so a package npm 6
+writes at two paths (a regular and a bundled copy) appears at one.
 
 ## Conversion inputs
 
@@ -157,16 +202,19 @@ Mostly self-contained: the lockfile encodes the full hoisted tree.
   explicit node with `workspacePath: ""`. A sole DAG root is an ordinary
   dependency, not project identity; rootless input receives a neutral root.
 - `requires: true` at the root is a marker, not a value.
-- `optional: true` is *inherited* down the subtree without being re-emitted —
-  detection is non-local.
+- `dev` and `optional` are per copy, and detection of what they mean for the
+  package is non-local: parse treats a package as `dev` or `optional` when any
+  copy is, or sits under such a copy, and that node-level view is what the rest
+  of lockgraph reads. The writer still replays each copy's own flags
+  ([Per-copy fields](#per-copy-fields)).
 - `"resolved": false` is npm 5/6's own marker for "no resolution URL known".
   It is written for the bundled dependencies of an optional package — the
   `fsevents` subtree is the usual carrier — and is the only non-string
   `resolved` shape observed across a 1828-lock real-world corpus. Parse treats
-  it as absent, exactly as npm's reader does, and does not re-emit it; the
-  entry's `integrity` beside it is retained. Any other non-string `resolved` is
-  also treated as absent but reports `NPM_BAD_ENTRY` against the entry's
-  install path.
+  it as absent for the graph, exactly as npm's reader does; same-format replay
+  writes it back at its install path, and the entry's `integrity` beside it is
+  retained. Any other non-string `resolved` is also treated as absent but
+  reports `NPM_BAD_ENTRY` against the entry's install path.
 - An entry in `requires` that cannot bind to any installed node is not an edge,
   but it is still a native declaration. Parse emits `NPM_UNRESOLVED_DEP` and
   retains the owner, dependency name, and range; stringify merges that fact
