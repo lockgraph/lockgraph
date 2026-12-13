@@ -373,6 +373,10 @@ export interface NpmFlatSidecar {
   /** npm-1 only, keyed by install path: each copy as the input wrote it. npm-2 to
    * npm-4 keep the native package entry instead. */
   copyByPath?: Map<string, Npm1CopyRecord>
+  /** npm-1 only: the node's outgoing dependencies at parse (name, range and target),
+   * as `npm1DerivedRequires` signs them. A copy's own `requires` is replayed while
+   * the node's dependencies still sign the same. */
+  requiresAtParse?: string
   /** npm-1 only, keyed by install path: the integrity a copy was written with,
    * or `raw: undefined` for none, when it differs from what the writer would put
    * there by default (a member with no parseable hash, a value that differs
@@ -393,8 +397,9 @@ export interface NpmFlatSidecar {
 /**
  * One npm-1 copy's per-path fields, verbatim: `undefined` is an absent field, and
  * any other value (a non-boolean flag, `"resolved": false`) is written back as read.
- * The writer replays the flags while the node keeps `name` and `version`, and
- * `resolved` while the node's resolution is also still `nodeResolved`.
+ * The writer replays the flags while the node keeps `name` and `version`;
+ * `resolved` and `from` while the node's resolution is also still `nodeResolved`;
+ * and `requires` while the node's dependencies are still the ones parsed.
  */
 export type Npm1CopyRecord = Readonly<{
   name: string
@@ -403,6 +408,8 @@ export type Npm1CopyRecord = Readonly<{
   dev: unknown
   optional: unknown
   resolved: unknown
+  from: unknown
+  requires: unknown
   nodeResolved: string | undefined
 }>
 

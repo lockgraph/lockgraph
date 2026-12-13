@@ -116,9 +116,9 @@ function replay(root, target) {
     }
 
     // Two emits per file, and BOTH are pinned. The lenient one is what the digest
-    // hashes, so npm-1 — which cannot express the canonical graph in its nested tree,
-    // and refuses under `strict` for 201 corpus locks — stays inside the gate instead
-    // of falling out of it. The strict outcome rides the same row, so a change in what
+    // hashes, so a lock that `strict` refuses (npm-1, whose nested tree cannot always
+    // express the canonical graph, refuses some converted graphs) stays inside the gate
+    // instead of falling out of it. The strict outcome rides the same row, so a change in what
     // the strictness gate refuses moves the digest exactly like a changed byte does.
     const emitAs = target ?? format
     let output

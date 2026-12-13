@@ -1248,16 +1248,16 @@ describe('npm-1 — per-copy fields', () => {
     expect(copyFields(stringify(parse(input)))).toEqual(copyFields(input))
   })
 
-  it('writes the flags npm 6 writes for a lock converted from npm-3', () => {
+  it('writes the flags and `requires` npm 6 writes for a lock converted from npm-3', () => {
     // Fixture: one project written by npm 6 and by npm 11. A converted lock has no
     // npm-1 copies, so each copy's flags come from how the tree reaches it.
     const flags = src.npmFlags
     const copies = (lock: string): Array<[string, Copy]> => {
       const out: Array<[string, Copy]> = []
-      const walk = (deps: Record<string, Copy & { version: string, integrity?: string }> | undefined): void => {
+      const walk = (deps: Record<string, Copy & { version: string, integrity?: string, requires?: unknown }> | undefined): void => {
         for (const [name, entry] of Object.entries(deps ?? {})) {
           out.push([`${name}@${entry.version}`, {
-            bundled: entry.bundled, dev: entry.dev, optional: entry.optional,
+            bundled: entry.bundled, dev: entry.dev, optional: entry.optional, requires: entry.requires,
             resolved: entry.resolved === undefined ? undefined : 'written',
             ...entry.integrity === undefined ? {} : { integrity: 'written' },
           } as Copy])
@@ -1279,6 +1279,72 @@ describe('npm-1 — per-copy fields', () => {
     const bundled = (list: Array<[string, Copy]>): Array<[string, Copy]> =>
       list.filter(([, copy]) => copy.bundled !== undefined).sort(([a], [b]) => a.localeCompare(b))
     expect(bundled(converted)).toEqual(bundled(npm6))
+  })
+})
+
+describe('npm-1 — per-copy `requires` and `from`', () => {
+  // npm 5 wrote `requires` as exact versions, so two copies of one package can
+  // differ; npm 5.0 wrote none at all. npm 6 keeps each copy's as written.
+  type Entry = { version: string, requires?: unknown, from?: unknown, dependencies?: Record<string, Entry> }
+  const fieldAt = (lock: string, key: 'requires' | 'from'): Map<string, unknown> => {
+    const out = new Map<string, unknown>()
+    const walk = (deps: Record<string, Entry> | undefined, prefix: string): void => {
+      for (const [name, entry] of Object.entries(deps ?? {})) {
+        out.set(`${prefix}/${name}`, entry[key])
+        walk(entry.dependencies, `${prefix}/${name}`)
+      }
+    }
+    walk(JSON.parse(lock).dependencies, '')
+    return out
+  }
+  const reg = (name: string, version: string): Record<string, string> =>
+    ({ version, resolved: `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`, integrity: sriOf(`${name}@${version}`) })
+  const lockOf = (dependencies: Record<string, unknown>): string =>
+    JSON.stringify({ name: 'x', version: '0.0.0', lockfileVersion: 1, requires: true, dependencies }, null, 2) + '\n'
+  const copies = lockOf({
+    host: {
+      ...reg('host', '1.0.0'), requires: { p: '1.0.0' },
+      dependencies: {
+        // The same `p@1.0.0` as at the top level, written with another `q`.
+        p: { ...reg('p', '1.0.0'), requires: { q: '1.0.0' } },
+        q: reg('q', '1.0.0'),
+      },
+    },
+    // npm 5.0 shape: the nested child is the only record of the dependency.
+    old: { ...reg('old', '1.0.0'), dependencies: { leaf: reg('leaf', '1.0.0') } },
+    p: { ...reg('p', '1.0.0'), requires: { q: '2.0.0' } },
+    q: reg('q', '2.0.0'),
+  })
+
+  it('writes each copy\'s `requires` as the input copy had it, absence included', () => {
+    expect(fieldAt(stringify(parse(copies)), 'requires')).toEqual(fieldAt(copies, 'requires'))
+  })
+
+  it('writes the node\'s own `requires` once a dependency changes', () => {
+    // `a` was written with an exact version; once `b` is bumped, the copy's own
+    // `requires` no longer describes it.
+    const original = parse(lockOf({ a: { ...reg('a', '1.0.0'), requires: { b: '1.0.0' } }, b: reg('b', '1.0.0') }))
+    const b = original.getNode('b@1.0.0')!
+    const result = original.mutate(m => {
+      m.removeEdge('x@0.0.0', 'b@1.0.0', 'dep')
+      m.removeEdge('a@1.0.0', 'b@1.0.0', 'dep')
+      m.replaceNode('b@1.0.0', { ...b, id: 'b@1.0.1', version: '1.0.1' })
+      m.setTarball({ name: 'b', version: '1.0.1' }, { integrity: sri(sriOf('b@1.0.1')) })
+      m.removeTarball({ name: 'b', version: '1.0.0' })
+      m.addEdge('x@0.0.0', 'b@1.0.1', 'dep', { range: '1.0.1' })
+      m.addEdge('a@1.0.0', 'b@1.0.1', 'dep', { range: '^1.0.0' })
+    })
+    expect(fieldAt(stringify(result.graph), 'requires').get('/a')).toEqual({ b: '^1.0.0' })
+  })
+
+  it('writes a git copy\'s `from` after `version`, as npm 6 does', () => {
+    const git = 'git+https://github.com/someone/gitdep.git'
+    const input = lockOf({
+      gitdep: { version: `${git}#0123456789abcdef0123456789abcdef01234567`, from: `${git}#main` },
+    })
+    const out = JSON.parse(stringify(parse(input))) as { dependencies: Record<string, Entry> }
+    expect(out.dependencies.gitdep).toEqual(JSON.parse(input).dependencies.gitdep)
+    expect(Object.keys(out.dependencies.gitdep!)).toEqual(['version', 'from'])
   })
 })
 

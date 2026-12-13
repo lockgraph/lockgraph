@@ -562,6 +562,30 @@ Key interactions worth stating once:
   > corpus locks, `npm ci` accepts lockgraph's same-format round trip, whose four
   > per-copy fields equal the input at every install path.
 
+- **npm 6 keeps each copy's `requires` and `from` when it rewrites a v1 lock.** An
+  older lock can carry different `requires` on two copies of one package (npm 5 wrote
+  exact versions), or none at all (npm 5.0 recorded a dependency only as a nested
+  entry). `npm install --package-lock-only` leaves both as written, and keeps the
+  `from` of a git dependency. It adds the top-level `"requires": true` when the lock
+  has dependencies, and does not add it to a lock with none.
+
+  > **Measured** · npm 6.14.18 · 2026-12-13 · npm-1 corpus samples, `package.json`
+  > rebuilt from each lock. Each copy's `requires` kept at 27 of 27 sampled places in
+  > 4 locks; absent `requires` kept at 27 of 27 in 4 locks; `from` kept in 3 of 3
+  > locks; top-level `requires: true` added in 4 of 4 locks with dependencies and in 0
+  > of 3 without. `npm ci` accepts the input and lockgraph's round trip in each class
+  > it was run on.
+
+- **`npm ci --omit=dev` trusts the lock's flags in npm 8, not in npm 11 (lockfile
+  v3).** With every `dev`, `optional` and `devOptional` removed from npm's own lock,
+  npm 8 installs the dev-only packages it otherwise leaves out; npm 11 recomputes the
+  flags from the tree and installs the same set either way.
+
+  > **Measured** · npm 8.19.4, 11.21.3 · 2026-12-13 · the
+  > `src/test/resources/fixtures/npm-flags` project: npm 8 installs 14 packages
+  > instead of 8 (`chalk`, `debug`, `ansi-styles`, `color-convert`, `color-name` and
+  > `ms@2.1.2` added); npm 11 installs 8 in both cases.
+
 - **A nameless project.** When `package.json` has no `name`, npm 8 and later write the
   project directory's name as the lock's top-level `name`, write no top-level `version`,
   and give `packages[""]` neither field. npm 6 writes neither field, even when the

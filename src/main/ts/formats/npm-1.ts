@@ -496,9 +496,10 @@ function setNpm1NodePayload(
 }
 
 // npm-1 writes each copy of a package at its own install path, and two copies of
-// one node can differ in integrity, `resolved`, `bundled`, `dev` and `optional`:
-// npm writes a bundled copy with no integrity or `resolved`, and flags each copy
-// by how the tree reaches it. Each copy is noted here, and each one whose integrity
+// one node can differ in integrity, `resolved`, `from`, `requires`, `bundled`, `dev`
+// and `optional`: npm writes a bundled copy with no integrity or `resolved`, flags
+// each copy by how the tree reaches it, and keeps the `requires` each copy was
+// written with (older npm 5 wrote exact versions, which differ between copies). Each copy is noted here, and each one whose integrity
 // has a member with no hash is named, since only npm-1 output carries it.
 function recordNpm1Copy(
   context: Npm1ParseContext,
@@ -536,6 +537,8 @@ function settleNpm1Copies(context: Npm1ParseContext): void {
       dev: entry.dev,
       optional: entry.optional,
       resolved: (entry as { resolved?: unknown }).resolved,
+      from: (entry as { from?: unknown }).from,
+      requires: (entry as { requires?: unknown }).requires,
       nodeResolved: context.nodeResolved.get(copy.nodeId),
     }))
     const raw = typeof entry.integrity === 'string' ? entry.integrity : undefined
@@ -687,6 +690,7 @@ function sealNpm1Parse(context: Npm1ParseContext): Graph {
   for (const diagnostic of context.diagnostics) context.builder.diagnostic(diagnostic)
   try {
     const graph = context.builder.seal()
+    signNpm1RequiresAtParse(graph, context)
     rememberSidecar(graph, {
       rootId: context.rootId,
       rootMeta: {
@@ -712,6 +716,15 @@ function sealNpm1Parse(context: Npm1ParseContext): Graph {
       })
     }
     throw error
+  }
+}
+
+// The writer replays a copy's own `requires` only while the node's dependencies are
+// the ones parsed, so each node with a copy record keeps their signature.
+function signNpm1RequiresAtParse(graph: Graph, context: Npm1ParseContext): void {
+  for (const [id, sc] of context.nodeSidecar) {
+    if (sc.copyByPath === undefined) continue
+    sc.requiresAtParse = npm1DerivedRequires(graph, id, context.edgeDeclaredNames).signature
   }
 }
 
@@ -1192,7 +1205,36 @@ function npm1NodeFlags(nodeSide: NpmFlatSidecar | undefined): Npm1CopyFlags | un
 
 // A per-copy field is written back as read, including a value npm-1 does not
 // define (`"bundled": "true"`, `"resolved": false`); `undefined` leaves it out.
-function setNpm1Verbatim(entry: Npm1Entry, key: 'bundled' | 'dev' | 'optional' | 'resolved', value: unknown): void {
+// The `requires` block of a node: its dep, dev and optional edges, excluding peers
+// (npm-1 has no peer block; peer edges drop with NPM_V1_PEER_DROPPED), plus the
+// declarations that resolved to no node. The signature also names each edge's
+// target, so a bumped dependency changes it even when its range does not.
+function npm1DerivedRequires(
+  graph: Graph,
+  nodeId: string,
+  edgeDeclaredNames: ReadonlyMap<string, string> | undefined,
+): Readonly<{ requires: Record<string, string>; signature: string }> {
+  const requires: Record<string, string> = {}
+  const targets: string[] = []
+  for (const edge of graph.out(nodeId)) {
+    if (edge.kind === 'peer') continue
+    const range = edge.attrs?.[NPM_EDGE_RANGE_ATTR]
+    if (typeof range !== 'string') continue
+    const dst = graph.getNode(edge.dst)
+    if (dst === undefined) continue
+    const declaredName = edgeDeclaredNames?.get(edgeTripleKey(edge.src, edge.kind, edge.dst)) ?? dst.name
+    requires[declaredName] = range
+    targets.push(`${declaredName}\u0000${edge.kind}\u0000${edge.dst}`)
+  }
+  const retained = sortRecord(mergeUnresolvedDependencyDeclarations(graph, nodeId, 'dep', requires))
+  return { requires: retained, signature: JSON.stringify([retained, targets.sort(cmpStr)]) }
+}
+
+function setNpm1Verbatim(
+  entry: Npm1Entry,
+  key: 'bundled' | 'dev' | 'optional' | 'resolved' | 'from' | 'requires',
+  value: unknown,
+): void {
   const record = entry as Record<string, unknown>
   if (value === undefined) delete record[key]
   else record[key] = value
@@ -1306,6 +1348,7 @@ function buildEntry(
 ): Npm1Entry {
   const entry: Npm1Entry = { version: node.version }
   const nodeSide = sidecar?.nodes.get(node.id)
+  const copy = npm1CopyRecordAt(nodeSide, node, installPath)
 
   // Resolved / from / integrity. npm v6 convention: git/github resolutions
   // live in `version` directly (`version: "git+https://..."`); direct tarball
@@ -1316,6 +1359,10 @@ function buildEntry(
   // cross-format fallback: when PM-native `nativeResolution`
   // is absent (cross-format input), derive from canonical.
   const native = tarball?.nativeResolution
+  // A copy's own `resolved` and `from` apply while the node's resolution is the one
+  // parsed. npm writes `from` right after `version`.
+  const sameResolution = copy !== undefined && copy.nodeResolved === native
+  if (sameResolution) setNpm1Verbatim(entry, 'from', copy.from)
   const resolutionStr = (native !== undefined && !isYarnBerryLocator(native) ? native : undefined)
     ?? deriveResolvedFromCanonical(tarball?.resolution)
   // A yarn-berry locator that leaked from a cross-format source (a `patch:` /
@@ -1335,10 +1382,9 @@ function buildEntry(
   // is the one parsed. Without a record, a bundled copy gets none: npm writes it
   // without `resolved`, as without integrity, since its bytes come inside the
   // parent's tarball.
-  const copy = npm1CopyRecordAt(nodeSide, node, installPath)
   const flags = copy ?? npm1NodeFlags(nodeSide) ?? copyModel(installPath)
   const bundled = flags?.bundled === true
-  if (copy !== undefined && copy.nodeResolved === native) {
+  if (sameResolution) {
     setNpm1Verbatim(entry, 'resolved', copy.resolved)
   } else if (bundled) {
     delete entry.resolved
@@ -1369,26 +1415,14 @@ function buildEntry(
   setNpm1Verbatim(entry, 'optional', flags?.optional)
   setNpm1Verbatim(entry, 'bundled', flags?.bundled)
 
-  // `requires` block — dep / dev / optional edges out, excluding peers
-  // (npm-1 has no peer-block; peer edges drop with NPM_V1_PEER_DROPPED).
-  const requires: Record<string, string> = {}
-  for (const edge of graph.out(node.id)) {
-    if (edge.kind === 'peer') continue
-    const range = edge.attrs?.[NPM_EDGE_RANGE_ATTR]
-    if (typeof range !== 'string') continue
-    const dst = graph.getNode(edge.dst)
-    if (dst === undefined) continue
-    const edgeKey = edgeTripleKey(edge.src, edge.kind, edge.dst)
-    const declaredName = sidecar?.edgeDeclaredNames.get(edgeKey) ?? dst.name
-    requires[declaredName] = range
+  // A copy keeps the `requires` it was written with, or its absence, while the
+  // node's dependencies are the ones parsed; otherwise the node's own are written.
+  const derived = npm1DerivedRequires(graph, node.id, sidecar?.edgeDeclaredNames)
+  if (copy !== undefined && nodeSide?.requiresAtParse === derived.signature) {
+    setNpm1Verbatim(entry, 'requires', copy.requires)
+  } else if (Object.keys(derived.requires).length > 0) {
+    entry.requires = derived.requires
   }
-  const retainedRequires = mergeUnresolvedDependencyDeclarations(
-    graph,
-    node.id,
-    'dep',
-    requires,
-  )
-  if (Object.keys(retainedRequires).length > 0) entry.requires = sortRecord(retainedRequires)
 
   // Nested dependencies under this entry's install path.
   const nestedLayer = treeByParent.get(installPath)

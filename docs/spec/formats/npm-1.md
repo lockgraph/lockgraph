@@ -135,17 +135,25 @@ this is only how npm-1 *carries* it.
 
 ## Per-copy fields
 
-npm 6 writes `bundled`, `dev`, `optional` and `resolved` on each copy at its own
-install path, and two copies of one package can differ in each of them.
+npm 6 writes `bundled`, `dev`, `optional`, `resolved`, `from` and `requires` on each
+copy at its own install path, and two copies of one package can differ in each of
+them. `requires` differs between copies in older locks: npm 5 wrote it as exact
+versions, and npm 5.0 wrote none at all, keeping the dependency only as a nested
+entry.
 
-- **Same-format replay.** Each copy's four fields are written back as the input had
+- **Same-format replay.** Each copy's six fields are written back as the input had
   them, keyed by install path: a flag the copy lacked is not added, a flag it had is
-  not removed, and one copy's `resolved` is never written onto another (an `http` and
-  an `https` URL for one package stay apart). Values are verbatim, including
-  `"resolved": false` and a non-boolean flag such as `"bundled": "true"`.
+  not removed, and one copy's `resolved` or `requires` is never written onto another
+  (an `http` and an `https` URL for one package stay apart). A copy written without
+  `requires` gets none. Values are verbatim, including `"resolved": false` and a
+  non-boolean flag such as `"bundled": "true"`. `from` is written right after
+  `version`, where npm puts it.
 - The flags replay while the node at that path keeps the name and version it had at
-  parse. `resolved` replays while the node's resolution is also unchanged; after a
-  refurbish changes it, the copy takes the node's new `resolved`.
+  parse. `resolved` and `from` replay while the node's resolution is also unchanged;
+  after a refurbish changes it, the copy takes the node's new `resolved` and no
+  `from`. `requires` replays while the node's dependencies (name, range and target
+  of each) are the ones parsed; after a dependency changes, every copy takes the
+  node's own `requires`.
 - A node parsed from npm-1 but written at a path that had no copy keeps the flags
   its copies had.
 - **Any other tree** (a lock converted from another format, or a node added since
@@ -159,7 +167,7 @@ install path, and two copies of one package can differ in each of them.
     no `resolved`.
 
   A copy reachable through both a dev and an optional dependency carries neither
-  flag.
+  flag. `requires` is the node's own: each dependency's declared range.
 
 > **Measured** · npm 6.14.18, npm 11.21.3 · 2026-12-13 · one project
 > (`src/test/resources/fixtures/npm-flags`) with a production dependency, dev
@@ -175,6 +183,17 @@ install path, and two copies of one package can differ in each of them.
 > flags per package added `bundled` on 25,371 copies, `optional` on 41,457 and
 > `dev` on 10,491, and wrote another copy's `resolved` (or none) on 415. With
 > per-copy replay, these four fields differ from the input in 0 install paths.
+> lockgraph's converted `requires` equals npm 6's on all 13 packages npm 6 writes
+> once in the fixture.
+>
+> **Measured** · npm 6.14.18 · 2026-12-13 · npm-1 corpus. One `requires` per package
+> changed a range on 2,346 copies in 186 locks (in every case to the value another
+> copy of the same package carried) and added `requires` to 1,776 copies in 31 locks
+> that had none; all 74 `from` values, each on a git dependency, were dropped. npm 6's
+> own `install --package-lock-only` keeps each copy's `requires`, its absence, and
+> `from` as written (27 of 27, 27 of 27 and 3 of 3 sampled places), and `npm ci`
+> accepts both forms. With per-copy replay, these fields differ from the input in 0
+> install paths.
 
 The converted placement itself is not npm 6's: a converted lock places each package
 once and does not hoist a dependency of a non-root package, so a package npm 6
