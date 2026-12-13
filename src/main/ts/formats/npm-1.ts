@@ -52,7 +52,6 @@ import {
 import { LockfileError } from '../api/errors.ts'
 import {
   emitSriForRegistry,
-  integrityForEmit,
   isEmptyIntegrity,
   parseSri,
   unparseableSriMembers,
@@ -143,8 +142,12 @@ interface Npm1ParseContext {
   readonly edgeRanges: Map<string, string>
   readonly edgeDeclaredNames: Map<string, string>
   readonly seenIds: Set<string>
-  /** Per node, the integrity the writer derives from the node's hashes (the first copy's). */
+  /** Nodes whose payload came from a copy with no integrity, such as a bundled one. */
+  readonly payloadWithoutIntegrity: Set<string>
+  /** Per node, the integrity the writer derives from the node's hashes. */
   readonly canonicalIntegrity: Map<string, string | undefined>
+  /** Every copy's written integrity, settled into per-path records once all copies are read. */
+  readonly copyIntegrity: Array<Readonly<{ nodeId: string; installPath: string; raw: string | undefined; name: string; version: string }>>
   readonly parentScopes: Array<Record<string, Npm1Entry>>
   readonly rootId: string
 }
@@ -345,9 +348,11 @@ function createNpm1ParseContext(lf: Npm1Lockfile, options: Npm1ParseOptions): Np
     diagnostics: [],
     nodeSidecar: new Map<string, NpmFlatSidecar>(),
     canonicalIntegrity: new Map<string, string | undefined>(),
+    copyIntegrity: [],
     edgeRanges: new Map<string, string>(),
     edgeDeclaredNames: new Map<string, string>(),
     seenIds: new Set<string>(),
+    payloadWithoutIntegrity: new Set<string>(),
     parentScopes: [],
     rootId,
   }
@@ -444,7 +449,18 @@ function addNpm1EntryNode(
   entry: Npm1Entry,
   identity: Npm1EntryIdentity,
 ): void {
-  if (context.seenIds.has(identity.id)) return
+  if (context.seenIds.has(identity.id)) {
+    // A bundled copy carries no integrity or `resolved`: its bytes come inside
+    // the parent's tarball. When the node's payload came from a copy with no
+    // integrity, the first copy that has one supplies it instead, so no other
+    // target loses the checksum. The `bundled` flag does not decide this: a
+    // written regular copy can read back flagged as bundled.
+    if (context.payloadWithoutIntegrity.has(identity.id) && npm1EntryIntegrity(entry) !== undefined) {
+      context.payloadWithoutIntegrity.delete(identity.id)
+      setNpm1NodePayload(context, declaredName, identity, npm1TarballPayload(context, entry, identity, declaredName))
+    }
+    return
+  }
   context.seenIds.add(identity.id)
   const node: Node = {
     id: identity.id,
@@ -455,6 +471,16 @@ function addNpm1EntryNode(
   if (identity.source !== undefined) node.source = identity.source
   context.builder.addNode(node)
   const payload = npm1TarballPayload(context, entry, identity, declaredName)
+  if (payload.integrity === undefined) context.payloadWithoutIntegrity.add(identity.id)
+  setNpm1NodePayload(context, declaredName, identity, payload)
+}
+
+function setNpm1NodePayload(
+  context: Npm1ParseContext,
+  declaredName: string,
+  identity: Npm1EntryIdentity,
+  payload: ReturnType<typeof npm1TarballPayload>,
+): void {
   context.canonicalIntegrity.set(identity.id, emitSriForRegistry(payload.integrity, payload.nativeResolution))
   if (Object.keys(payload).length > 0) {
     context.builder.setTarball(
@@ -465,30 +491,67 @@ function addNpm1EntryNode(
 }
 
 // npm-1 writes each copy of a package at its own install path, and two copies of
-// one node can carry different integrity values. The node holds the first copy's
-// hashes; a copy whose written value differs from what the writer derives from
-// them keeps its own value for that path. Each copy whose value has a member with
-// no hash is named, since only npm-1 output carries it.
+// one node can carry different integrity values, or none: npm writes a bundled
+// copy with no integrity, since its bytes come inside the parent's tarball. The
+// node holds the first copy's hashes. Each copy is noted here, and each one whose
+// value has a member with no hash is named, since only npm-1 output carries it.
 function recordNpm1PathIntegrity(
   context: Npm1ParseContext,
   entry: Npm1Entry,
   identity: Npm1EntryIdentity,
   declaredName: string,
 ): void {
-  if (typeof entry.integrity !== 'string') return
-  if (unparseableSriMembers(entry.integrity).length > 0) {
-    context.diagnostics.push(invalidIntegrityDiagnostic('NPM', identity.id, entry.integrity, 'npm-1'))
+  const raw = typeof entry.integrity === 'string' ? entry.integrity : undefined
+  if (raw !== undefined && unparseableSriMembers(raw).length > 0) {
+    context.diagnostics.push(invalidIntegrityDiagnostic('NPM', identity.id, raw, 'npm-1'))
   }
-  const canonical = context.canonicalIntegrity.get(identity.id)
-  if (entry.integrity === canonical) return
-  const sc = ensureSidecar(context.nodeSidecar, identity.id)
-  sc.integrityByPath ??= new Map()
-  sc.integrityByPath.set(identity.installPath, Object.freeze({
-    raw: entry.integrity,
+  context.copyIntegrity.push({
+    nodeId: identity.id,
+    installPath: identity.installPath,
+    raw,
     name: declaredName,
     version: identity.version,
-    canonical,
-  }))
+  })
+}
+
+// Once every copy is read, a copy keeps its own value wherever it differs from
+// what the writer would put at its path by default (npm1DefaultIntegrity). The
+// node's integrity is only final now: a regular copy read after a bundled one
+// supplies it.
+function settleNpm1PathIntegrity(context: Npm1ParseContext): void {
+  for (const copy of context.copyIntegrity) {
+    const sc = context.nodeSidecar.get(copy.nodeId)
+    if (sc === undefined) continue
+    const canonical = context.canonicalIntegrity.get(copy.nodeId)
+    if (copy.raw === npm1DefaultIntegrity(canonical, sc, copy.installPath)) continue
+    sc.integrityByPath ??= new Map()
+    sc.integrityByPath.set(copy.installPath, Object.freeze({
+      raw: copy.raw,
+      name: copy.name,
+      version: copy.version,
+      canonical,
+    }))
+  }
+}
+
+// What the npm-1 writer puts at a path with no record of its own: the node's
+// integrity, except at a path the input held as a bundled copy, which npm 6
+// writes without one (measured: `npm install` and `--package-lock-only` alike).
+// The default is per path, so a regular copy of a package that is bundled
+// elsewhere keeps the node's integrity even after it changes.
+function npm1DefaultIntegrity(
+  canonical: string | undefined,
+  sc: NpmFlatSidecar | undefined,
+  installPath: string,
+): string | undefined {
+  return sc?.bundledPaths?.has(installPath) === true ? undefined : canonical
+}
+
+/** The copy's integrity, or `undefined` when it has none with a parseable hash. */
+function npm1EntryIntegrity(entry: Npm1Entry): TarballPayload['integrity'] {
+  if (entry.integrity === undefined) return undefined
+  const integrity = parseSri(entry.integrity, 'sri')
+  return isEmptyIntegrity(integrity) ? undefined : integrity
 }
 
 function npm1TarballPayload(
@@ -498,10 +561,8 @@ function npm1TarballPayload(
   name: string,
 ): TarballPayload {
   const payload: TarballPayload = {}
-  if (entry.integrity !== undefined) {
-    const integrity = parseSri(entry.integrity, 'sri')
-    if (!isEmptyIntegrity(integrity)) payload.integrity = integrity
-  }
+  const integrity = npm1EntryIntegrity(entry)
+  if (integrity !== undefined) payload.integrity = integrity
   if (identity.resolved === undefined) {
     if (entry.bundled !== true) {
       const registry = context.options.registryFor?.(name)
@@ -537,7 +598,11 @@ function updateNpm1EntrySidecar(
   const isOptional = entry.optional === true || frame.inheritedOptional
   if (isDev) sc.dev = true
   if (isOptional) sc.optional = true
-  if (entry.bundled === true) sc.inBundle = true
+  if (entry.bundled === true) {
+    sc.inBundle = true
+    sc.bundledPaths ??= new Map()
+    sc.bundledPaths.set(identity.installPath, { resolved: entry.resolved !== undefined })
+  }
   if (entry.peerDependencies !== undefined) sc.peerDependencies = { ...entry.peerDependencies }
   return { isDev, isOptional }
 }
@@ -609,6 +674,7 @@ function normalizeNpm1InstallPaths(context: Npm1ParseContext): void {
 }
 
 function sealNpm1Parse(context: Npm1ParseContext): Graph {
+  settleNpm1PathIntegrity(context)
   for (const diagnostic of context.diagnostics) context.builder.diagnostic(diagnostic)
   try {
     const graph = context.builder.seal()
@@ -751,6 +817,7 @@ export function buildDependenciesTree(
   sidecar: NpmSidecar | undefined,
   rootId: string,
   emittableIds: ReadonlySet<string>,
+  emitDiagnostic: (diagnostic: Diagnostic) => void = () => undefined,
 ): Record<string, Npm1Entry> | undefined {
   // First, plan placements. `placements: Map<NodeId, parentPath>`. The empty
   // string parentPath means top-level. Placement comes from either the sidecar
@@ -771,7 +838,7 @@ export function buildDependenciesTree(
     return {}
   }
 
-  return buildLayer(top, '', graph, sidecar, treeByParent)
+  return buildLayer(top, '', graph, sidecar, treeByParent, emitDiagnostic)
 }
 
 export function parentPathFromInstall(installPath: string): string | undefined {
@@ -900,6 +967,7 @@ function buildNpm1Output(context: Npm1StringifyContext): Record<string, unknown>
     context.sidecar,
     rootId,
     context.emittableIds,
+    context.emitDiagnostic,
   )
   const out: Record<string, unknown> = {
     ...(context.rootName === undefined ? {} : { name: context.rootName }),
@@ -1083,12 +1151,13 @@ function buildLayer(
   graph: Graph,
   sidecar: NpmSidecar | undefined,
   treeByParent: Map<string, Map<string, string>>,
+  emitDiagnostic: (diagnostic: Diagnostic) => void,
 ): Record<string, Npm1Entry> {
   const out: Record<string, Npm1Entry> = {}
   for (const [name, id] of layer) {
     const node = graph.getNode(id)
     if (node === undefined) continue
-    out[name] = buildEntry(node, parentPath === '' ? `node_modules/${name}` : `${parentPath}/node_modules/${name}`, graph, sidecar, treeByParent)
+    out[name] = buildEntry(node, parentPath === '' ? `node_modules/${name}` : `${parentPath}/node_modules/${name}`, graph, sidecar, treeByParent, emitDiagnostic)
   }
   return sortRecord(out)
 }
@@ -1099,6 +1168,7 @@ function buildEntry(
   graph: Graph,
   sidecar: NpmSidecar | undefined,
   treeByParent: Map<string, Map<string, string>>,
+  emitDiagnostic: (diagnostic: Diagnostic) => void,
 ): Npm1Entry {
   const entry: Npm1Entry = { version: node.version }
   const nodeSide = sidecar?.nodes.get(node.id)
@@ -1123,13 +1193,34 @@ function buildEntry(
       entry.version = resolutionStr
     } else if (isHttpUrl(resolutionStr) && isHttpUrl(node.version)) {
       entry.version = node.version
-    } else if (resolutionStr !== entry.version) {
+    } else if (resolutionStr !== entry.version
+      && nodeSide?.bundledPaths?.get(installPath)?.resolved !== false) {
+      // npm writes a bundled copy without `resolved`, as without integrity: its
+      // bytes come inside the parent's tarball. Keep it only where the copy had one.
       entry.resolved = stripRegistrySha1Fragment(resolutionStr)
     }
   }
+  const canonical = emitSriForRegistry(tarball?.integrity, native)
   if (!/^(git[+:]|github:)/.test(entry.version ?? '')) {
-    const sri = integrityForEmit(emitSriForRegistry(tarball?.integrity, native), node, nodeSide?.integrityByPath?.get(installPath))
+    // A copy's own value applies while the node's integrity is still the one parsed.
+    const record = nodeSide?.integrityByPath?.get(installPath)
+    const sri = record !== undefined
+      && record.name === node.name
+      && record.version === node.version
+      && record.canonical === canonical
+      ? record.raw
+      : npm1DefaultIntegrity(canonical, nodeSide, installPath)
     if (sri !== undefined) entry.integrity = sri
+  } else if (canonical !== undefined) {
+    // npm 6 writes no integrity for a git dependency and drops one an older npm
+    // wrote (measured). Follow it, but never drop a checksum silently.
+    emitDiagnostic({
+      code: 'NPM_GIT_INTEGRITY_OMITTED',
+      severity: 'info',
+      subject: node.id,
+      message: `npm-1 writes no integrity for git dependency ${node.id}, as npm 6 does; the package's integrity ${canonical} is omitted at ${installPath}`,
+      data: { integrity: canonical, installPath },
+    })
   }
   if (nodeSide?.dev === true) entry.dev = true
   if (nodeSide?.optional === true) entry.optional = true
@@ -1159,7 +1250,7 @@ function buildEntry(
   // Nested dependencies under this entry's install path.
   const nestedLayer = treeByParent.get(installPath)
   if (nestedLayer !== undefined && nestedLayer.size > 0) {
-    entry.dependencies = buildLayer(nestedLayer, installPath, graph, sidecar, treeByParent)
+    entry.dependencies = buildLayer(nestedLayer, installPath, graph, sidecar, treeByParent, emitDiagnostic)
   }
 
   return entry

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { canonicalDigest, pickAlgorithm } from '../../main/ts/recipe/integrity.ts'
+import { canonicalDigest, parseSri, pickAlgorithm } from '../../main/ts/recipe/integrity.ts'
+import { parse as parseNpm1, rebindAdapterState as rebindNpm1AdapterState, stringify as stringifyNpm1 } from '../../main/ts/formats/npm-1.ts'
 import type { Diagnostic } from '../../main/ts/graph.ts'
 import { convert, parse, stringify, type Diagnostic as PublicDiagnostic, type FormatId } from '../../main/ts/index.ts'
 
@@ -307,5 +308,152 @@ describe('unparseable integrity — where it is carried', () => {
   it('converts npm-3 to npm-4 under strict, keeping the value', () => {
     const { input, bad } = withBad('npm-3')
     expect(stringify(parse(input, 'npm-3'), 'npm-4')).toContain(bad)
+  })
+})
+
+describe('npm-1 bundled copies — no integrity is invented', () => {
+  // npm 6 writes a bundled copy with no integrity: its bytes come inside the
+  // parent's tarball. Fixture: one package with a bundled copy and a regular one.
+  const bundled = (name: string): string => readFileSync(resolve(here, '../resources/fixtures/integrity/npm-bundled', name), 'utf8')
+  const integrityByPath = (lock: string): Map<string, string | undefined> => {
+    const out = new Map<string, string | undefined>()
+    const walk = (deps: Record<string, { integrity?: string, dependencies?: unknown }> | undefined, prefix: string): void => {
+      for (const [name, entry] of Object.entries(deps ?? {})) {
+        out.set(`${prefix}/${name}`, entry.integrity)
+        walk(entry.dependencies as typeof deps, `${prefix}/${name}`)
+      }
+    }
+    walk(JSON.parse(lock).dependencies, '')
+    return out
+  }
+
+  it('keeps every copy\'s integrity, or its absence, on a same-format round trip', () => {
+    const input = bundled('npm-1.lock')
+    const output = stringify(parse(input, 'npm-1'), 'npm-1', { strict: false })
+    expect(integrityByPath(output)).toEqual(integrityByPath(input))
+  })
+
+  it('writes no integrity on a bundled copy when a regular copy is read first', () => {
+    // The corpus shape (336 locks): the regular copy sorts before the parent that
+    // bundles another copy, so the package's integrity is known when the bundled
+    // copy is read, and must not be written onto it.
+    const input = JSON.stringify({
+      name: 'x', version: '0.0.0', lockfileVersion: 1, requires: true,
+      dependencies: {
+        ms: { version: '2.1.3', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz', integrity: MS_NPM_SRI },
+        'z-parent': {
+          version: '1.0.0',
+          resolved: 'https://registry.npmjs.org/z-parent/-/z-parent-1.0.0.tgz',
+          integrity: SHA256_SRI,
+          requires: { ms: '2.1.3' },
+          dependencies: { ms: { version: '2.1.3', bundled: true } },
+        },
+      },
+    }, null, 2) + '\n'
+    const output = stringify(parse(input, 'npm-1'), 'npm-1', { strict: false })
+    expect(integrityByPath(output)).toEqual(integrityByPath(input))
+  })
+
+  it('takes the package integrity from a regular copy read after a bundled one', () => {
+    // In the fixture the bundled copy of `-b` sorts first. Its regular copy's
+    // integrity and `resolved` still reach a target that writes one entry per package.
+    const npm1 = bundled('npm-1.lock')
+    const regular = JSON.parse(npm1).dependencies['@isaacs/testing-bundledeps-b']
+    const npm3 = JSON.parse(stringify(parse(npm1, 'npm-1'), 'npm-3', { strict: false }))
+    expect(npm3.packages['node_modules/@isaacs/testing-bundledeps-b']).toMatchObject({
+      integrity: regular.integrity,
+      resolved: regular.resolved,
+    })
+  })
+
+  it('keeps a strict same-format emit when a bundled copy is read before the regular one', () => {
+    // The corpus shape (178 locks): the parent that bundles a copy sorts before the
+    // regular copy. The written regular copy also reads back as bundled, so the
+    // package integrity must come from the copy that carries one, not from the flag.
+    const input = JSON.stringify({
+      name: 'x', version: '0.0.0', lockfileVersion: 1, requires: true,
+      dependencies: {
+        'a-parent': {
+          version: '1.0.0',
+          resolved: 'https://registry.npmjs.org/a-parent/-/a-parent-1.0.0.tgz',
+          integrity: SHA256_SRI,
+          requires: { ms: '2.1.3' },
+          dependencies: { ms: { version: '2.1.3', bundled: true } },
+        },
+        ms: { version: '2.1.3', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz', integrity: MS_NPM_SRI },
+      },
+    }, null, 2) + '\n'
+    const output = stringify(parse(input, 'npm-1'), 'npm-1')
+    expect(integrityByPath(output)).toEqual(integrityByPath(input))
+    expect(parse(output, 'npm-1').tarballOf('ms@2.1.3')?.integrity).toEqual(parseSri(MS_NPM_SRI, 'sri'))
+  })
+
+  it('writes `resolved` on a bundled copy only when the input copy had one', () => {
+    // npm 6 writes a bundled copy with no `resolved` (45,422 of 45,424 corpus copies);
+    // the package's `resolved`, taken from its regular copy, must not reach it.
+    const copy = (resolved: boolean) => ({
+      version: '2.1.3',
+      bundled: true,
+      ...resolved ? { resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz', integrity: MS_NPM_SRI } : {},
+    })
+    const parent = (name: string, resolved: boolean) => ({
+      version: '1.0.0',
+      resolved: `https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz`,
+      integrity: SHA256_SRI,
+      requires: { ms: '2.1.3' },
+      dependencies: { ms: copy(resolved) },
+    })
+    const input = JSON.stringify({
+      name: 'x', version: '0.0.0', lockfileVersion: 1, requires: true,
+      dependencies: {
+        'a-parent': parent('a-parent', false),
+        ms: { version: '2.1.3', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz', integrity: MS_NPM_SRI },
+        'z-parent': parent('z-parent', true),
+      },
+    }, null, 2) + '\n'
+    const output = JSON.parse(stringify(parse(input, 'npm-1'), 'npm-1', { strict: false })).dependencies
+    expect(output['a-parent'].dependencies.ms.resolved).toBeUndefined()
+    expect(output.ms.resolved).toBe('https://registry.npmjs.org/ms/-/ms-2.1.3.tgz')
+    expect(output['z-parent'].dependencies.ms.resolved).toBe('https://registry.npmjs.org/ms/-/ms-2.1.3.tgz')
+  })
+
+  it('keeps the regular copy on the package integrity after it changes, and the bundled copy without one', () => {
+    const input = JSON.stringify({
+      name: 'x', version: '0.0.0', lockfileVersion: 1, requires: true,
+      dependencies: {
+        ms: { version: '2.1.3', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz', integrity: MS_NPM_SRI },
+        'z-parent': {
+          version: '1.0.0', resolved: 'https://registry.npmjs.org/z-parent/-/z-parent-1.0.0.tgz', integrity: SHA256_SRI,
+          requires: { ms: '2.1.3' },
+          dependencies: { ms: { version: '2.1.3', bundled: true } },
+        },
+      },
+    }, null, 2) + '\n'
+    const graph = parseNpm1(input)
+    const { graph: refilled } = graph.mutate(m => {
+      m.setTarball({ name: 'ms', version: '2.1.3' }, { ...graph.tarballOf('ms@2.1.3'), integrity: parseSri(MS_SHA1_SRI, 'sri') })
+    })
+    rebindNpm1AdapterState(graph, refilled)
+    const byPath = integrityByPath(stringifyNpm1(refilled))
+    expect(byPath.get('/ms')).toBe(MS_SHA1_SRI)
+    expect(byPath.get('/z-parent/ms')).toBeUndefined()
+  })
+})
+
+describe('npm-1 git dependencies — an omitted integrity is named', () => {
+  it('drops the integrity of a git-pinned entry, as npm 6 does, with an info diagnostic', () => {
+    const git = 'git://github.com/requirejs/text.git#d04de4ffd7bf5ba6cb80cdca2d40d4f6f52a1b1f'
+    const input = JSON.stringify({
+      name: 'x', version: '0.0.0', lockfileVersion: 1, requires: true,
+      dependencies: { text: { version: git, integrity: 'sha1-zgXS3wz2/9APWpIHyRwwVGIzuKg=' } },
+    }, null, 2) + '\n'
+    const diagnostics: PublicDiagnostic[] = []
+    const output = stringify(parse(input, 'npm-1'), 'npm-1', { strict: false, onDiagnostic: diagnostic => diagnostics.push(diagnostic) })
+    expect(JSON.parse(output).dependencies.text).toEqual({ version: git })
+    expect(diagnostics).toContainEqual(expect.objectContaining({
+      code: 'NPM_GIT_INTEGRITY_OMITTED',
+      severity: 'info',
+      data: { integrity: 'sha1-zgXS3wz2/9APWpIHyRwwVGIzuKg=', installPath: 'node_modules/text' },
+    }))
   })
 })

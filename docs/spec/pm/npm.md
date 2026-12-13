@@ -609,6 +609,23 @@ committed to**, using **Subresource Integrity (SRI)** end to end.
   rather than writing the package — the hard stop that backs the
   reproducible-build guarantee of a committed lock + `npm ci`.
 
+- **No integrity on a bundled copy or a git dependency (npm 6, lockfile v1).**
+  A copy that ships inside its parent's tarball is written as
+  `{ "version", "bundled": true }`, with no `integrity` and no `resolved`: its bytes
+  are verified as part of the parent's. A git-pinned entry (`"version":
+  "git://…#<sha>"`) is written with no `integrity` either, and npm 6 drops one an
+  older npm wrote there. `npm ci` accepts a lock that carries an `integrity` on a
+  bundled copy.
+
+> **Measured** · npm 6.14.18 · 2026-12-12 · a project with `@isaacs/testing-bundledeps`
+> (which bundles `-a` and `-b`) and `-b` as a direct dependency: `npm install` and
+> `npm install --package-lock-only` both write the two bundled copies without
+> `integrity` or `resolved`, and the direct copy of `-b` with both. On 7 corpus locks
+> rewritten by `npm install --package-lock-only`, all 741 bundled copies stay without
+> `integrity` or `resolved`, and `npm ci` accepts the same locks with an `integrity`
+> added to bundled copies. On `johot/aurelia-react-element`, the rewrite removes the npm-5-written
+> `integrity` of both git dependencies.
+
 > **Open:** the exact byte-for-byte trigger surface — whether every install path
 > (cache hit vs. cache miss, `npm ci` vs. `npm install`, offline `--prefer-offline`)
 > re-hashes content on each run or trusts a prior cache-validated digest — is an

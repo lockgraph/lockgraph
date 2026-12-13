@@ -110,6 +110,31 @@ this is only how npm-1 *carries* it.
 > per-path values move 343 npm-1 locks, every one closer to its input: install paths
 > whose integrity differs from the input fall from 21,562 to 8,767.
 
+- A **bundled copy** (`"bundled": true`) gets `integrity` only if the input copy
+  had one: npm writes a bundled copy without it
+  ([npm §Integrity verification](../pm/npm.md#integrity-verification)). The rule
+  is per install path, so on a same-format round trip each copy keeps its own value,
+  or its absence. A regular copy of a package that is bundled elsewhere carries the
+  package's integrity, including after a refurbish changes it.
+- The same per-path rule holds for `resolved`: a bundled copy gets it only if the
+  input copy had one, as npm writes it.
+- A bundled copy carries no `integrity` and no `resolved`. The package's integrity and
+  resolution come from the first copy that has an integrity, or from the first copy
+  read when none has one. A conversion to another format then keeps both. The
+  `bundled` flag does not decide this: the writer marks every copy of a package that
+  is bundled anywhere with `"bundled": true`, so a regular copy can read back flagged
+  as bundled and must still supply the package's integrity.
+- A **git dependency** (`"version": "git://…#<sha>"`) is written without `integrity`,
+  as npm 6 writes it. When the graph carries one, it is dropped and named:
+  `NPM_GIT_INTEGRITY_OMITTED` (info) gives the value and the install path. A dropped
+  checksum is never silent, even when npm drops it too.
+
+> **Measured** · npm 6.14.18 · 2026-12-12 · over the 1,004 npm-1 corpus locks, a
+> lockgraph round trip that wrote the package's integrity at every copy put one on
+> 9,043 bundled copies in 336 locks, where npm 6 writes none. The only other integrity
+> difference was the git case above (2 paths, 1 lock). Both are measured against
+> `npm install --package-lock-only` in [npm](../pm/npm.md#integrity-verification).
+
 ## Conversion inputs
 
 Mostly self-contained: the lockfile encodes the full hoisted tree.
