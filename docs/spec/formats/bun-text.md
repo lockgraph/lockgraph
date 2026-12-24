@@ -69,7 +69,9 @@ The regular-package tuple is **4 slots, `[id, "", inner, integrity]`**:
 for the default npm registry), the `inner` deps object
 (`dependencies` / `optionalDependencies` / `peerDependencies` / `bin` / `os`
 / `cpu`), then the SRI `integrity` string. A workspace member is the
-degenerate **1-slot** tuple `["<name>@workspace:<path>"]`. Trailing slots are
+degenerate **1-slot** tuple `["<name>@workspace:<path>"]`. A `file:`, `link:`,
+`github:` or git package has no registry slot: `[id, inner]`, or
+`[id, inner, <commit>]` for git (see Quirks). Trailing slots are
 NOT freely omissible the way an early `[id, integrity, deps, extras]` reading
 implied — `integrity` lives in slot **3** (0-based), not slot 1. Top-level
 block order through `packages` (`lockfileVersion`, `workspaces`,
@@ -108,7 +110,9 @@ this is only how bun-text *carries* it.
   is of the **tarball** bytes (`origin: 'sri'`).
 - The slot is **read only when present and non-empty** (`raw[3]` is a
   string of length > 0); a workspace member is the degenerate 1-slot tuple
-  and carries no integrity. On emit, a node with no tarball-origin hash
+  and carries no integrity. A tuple with no registry slot, `[id, inner,
+  "<integrity>"]`, carries it in slot 2, and parse reads it there when it is a
+  well-formed SRI (see Quirks). On emit, a node with no tarball-origin hash
   writes `""` in slot 3 (the slot is positional and not freely omissible).
 - A space-joined multi-algorithm SRI is preserved in full as a multiset
   ([`_common.md` §3.5](./_common.md#35-the-multi-hash-case-and-the-equivalence-rule)).
@@ -141,11 +145,55 @@ this is only how bun-text *carries* it.
   members are the 1-slot tuple `["<name>@workspace:<path>"]`. The `integrity`
   hash is in slot **3**, NOT slot 1 — an earlier `[id, integrity, deps, extras]`
   reading was wrong.
+- A `packages` key is the package's install directory under the hoisted
+  linker: `a/b` is `node_modules/a/node_modules/b`, and `ws/b` is
+  `node_modules/b` inside the workspace whose `packages` key is `ws` (a
+  workspace's key is its name). A scoped name (`@s/n`) is one segment. A
+  dependency of the entry at key `K` binds to the first of `K/<dep>`, then
+  `<parent of K>/<dep>`, and so on up to the top-level `<dep>`. A workspace's
+  manifest dependencies start from the workspace's own key, and the root
+  workspace's from the top level. This is the order Node's resolver walks
+  the installed tree. A workspace ref's key counts like any other: bun links
+  the workspace there, so a plain range (not `workspace:`) that finds it binds
+  to the workspace, whether the consumer is a package or another workspace.
 - A single `<name>@<version>` may appear under multiple `packages` keys — via
-  npm-alias siblings (e.g. `string-width` + `string-width-cjs`) and via
-  de-hoist keys (`<consumer-path>/<dep-name>`). Parse dedups on NodeId and emits
-  one tuple per `<name>@<version>`; the de-hoist scope is replayed at parse but
-  collapses to the flat key on emit (lossless — the dep set is key-invariant).
+  npm-alias siblings (e.g. `string-width` + `string-width-cjs`) and as copies
+  under different consumers. Each copy resolves its dependencies from its own
+  key, so two copies of one version can bind a dependency to different
+  versions; parse adds the edges of every copy, once each. Emit writes one
+  tuple per `<name>@<version>` unless the parsed `packages` block is replayed
+  unchanged.
+
+  > **Measured** · bun 1.4.5 and 1.3.14 · 2026-12-13 · bun-text corpus (169 locks)
+  > and nine locks installed with `bun install --frozen-lockfile --linker hoisted`.
+  > A lookup that went from an entry's own nested keys straight to the top level,
+  > skipping the keys in between and the workspace's own key, and that gave only
+  > the first copy of a version its edges, and that skipped workspace keys,
+  > differed from this order in 62 locks (90,001 of 91,670 distinct edges
+  > matched; 1,235 bound to another copy). Against the trees bun installed in
+  > fourteen of those locks, every edge now matches. In one corpus lock a
+  > registry package has the same `<name>@<version>` as a workspace member, and
+  > the two share a NodeId.
+- A `file:`, `link:`, `github:` or git entry has no registry slot. Its tuple is
+  `[id, inner]`, or `[id, inner, <commit>]` for git, so parse reads `inner`
+  from slot 1. Bun records such a package's `devDependencies` in `inner` and
+  installs them, so they become `dev` edges.
+
+  > **Measured** · bun 1.3.14 and 1.4.5 · 2026-12-13 · a project depending on
+  > `file:./lib`, where `lib` declares one dependency and one dev dependency:
+  > both appear in `lib`'s tuple and both are installed. Before the fix, every
+  > dependency of these entries was dropped: 76 edges from 14 packages in 6
+  > corpus locks.
+- A tuple with no registry slot may carry an integrity in slot 2:
+  `[id, inner, "<integrity>"]`. Parse reads slot 2 as the integrity when it is
+  a well-formed SRI; a git tuple's slot 2 is a commit and is never read as
+  one. Same-format emit replays the tuple as written.
+
+  > **Measured** · bun 1.3.14 and 1.4.5 · 2026-12-13 · neither accepts this
+  > shape. bun 1.3.14 reports `InvalidPackageInfo` and 1.4.5 `InvalidLockfile`
+  > at slot 1, then both ignore the lock and resolve again. The only corpus
+  > lock with it is a hand-written turborepo test fixture (three registry
+  > tuples). The checksums are in the lock, so parse keeps them.
 - An `npm:` alias is carried by the **declared name**, never by the target. bun
   keys the dependency map, and the `packages` entry itself, under the declared
   name (`"pm-x": "npm:@yarnpkg/cli-dist@4.17.1"` alongside
@@ -162,6 +210,14 @@ this is only how bun-text *carries* it.
   alias, as `metro-source-map` does with
   `@babel/traverse--for-generate-function-map` — without the two declarations
   colliding as a duplicate edge at seal.
+- A copy written without its parse-time `packages` key (a cross-format
+  projection, a copy a mutation moved to a new version) goes under its name
+  when that key is free. When the name is taken at the top level, by another
+  version or by a workspace of the same name, it goes under its consumer,
+  `<consumer key>/<name>`, as bun nests it. That needs a single consumer whose
+  key is known (a workspace member, or a package with a parse-time key);
+  otherwise the key is `<name>@<version>`, which bun cannot find from a
+  consumer.
 - A `packages` key is the directory bun hoists the package to, so an aliased
   dependency is keyed by its alias. When no parse-time key survives
   (cross-format projection, mutator-minted node) the emitter takes that key
@@ -203,9 +259,20 @@ this is only how bun-text *carries* it.
   positional tuple and stays inline; an array valued by any other multi-line
   object (top-level `trustedDependencies`, a workspace entry's `optionalPeers`)
   is written one element per line with the same trailing comma the surrounding
-  object uses. A third form exists and is **not** reproduced: an array inside an
-  INLINE object — a package's `os` / `cpu` — which bun pads on one line as
-  `[ "linux", "darwin", ]`.
+  object uses. Inside an INLINE object (a package's inner block), a package's
+  `os` and `cpu` lists are padded on one line with a trailing comma,
+  `[ "linux", "darwin", ]`, while every other list there stays compact,
+  `"optionalPeers": ["a", "b"]`. A single `os` or `cpu` value is a string, not
+  a list.
+
+  > **Measured** · bun 1.3.14 and 1.4.5 · 2026-12-13 · a fresh install of
+  > `onnxruntime-node@1.15.1` writes `"os": [ "linux", "win32", "darwin", ]`.
+  > A write-enabled install rewrites a compact `["linux", "win32", "darwin"]`
+  > to the padded form; `--frozen-lockfile` accepts both. In the corpus, all 11
+  > multi-value `os`/`cpu` lists (5 locks) are padded and all 2,157 non-empty
+  > `optionalPeers` lists are compact. No lock or fresh install has a
+  > multi-value `libc`, so its form is unmeasured; a single `libc` is a string
+  > (bun 1.4.5).
 - A `workspaces` entry's `peerDependencies` is DATA, not graph edges — parse
   routes it to the same sidecar stash as a package inner block's peer block
   (bun models no peer-virt nodes), so no `peer` edge is left behind. The
@@ -262,6 +329,35 @@ this is only how bun-text *carries* it.
   error rather than going undetected.
 - JSONC parser must tolerate trailing commas and line comments.
 - The empty-string workspace key (`""`) is the root project.
+- A workspace member and an installed package can share one
+  `<name>@<version>`. A member with no `version` is `<name>@0.0.0`, and so is
+  a registry package `<name>@0.0.0` that another member installs. One NodeId
+  cannot hold both, so on that collision the installed copy keeps the bare id
+  `<name>@<version>`, and the workspace takes the source discriminator
+  `+src=<16 hex>`: the first 16 hex digits of the sha256 of
+  `workspace\0<path>`, with `<path>` the member's `workspaces` key (`""` for
+  the root, which follows the same rule).
+  - **When it applies:** only when a tuple whose NodeId is bare (a registry
+    tuple) has the workspace's exact `<name>@<version>`. A git, non-registry
+    tarball or `::`-bound copy already carries its own `+src=`, so it never
+    collides. Without a collision the workspace id stays bare.
+  - **Deterministic:** both ids depend only on the lock's content, so a lock
+    always parses to the same NodeIds. Neither appears in bun-text: emit writes
+    the member as `["<name>@workspace:<path>"]` and the copy as its own tuple.
+    lockgraph stores the workspace's `src=` slot verbatim, so a round trip
+    through `--to lockgraph` keeps both nodes and the copy's integrity.
+  - **Through a mutation:** `replaceVersion` moves installed copies only, never
+    a workspace member. Before it moves a copy onto a bare id a workspace
+    holds, the workspace takes its `+src=` id. When the last installed copy
+    leaves, the workspace takes the bare id back. The adapter's per-node state
+    follows the workspace by its path.
+
+  > **Measured** · 2026-12-13 · one corpus lock has the collision,
+  > `AI1411/ts-next-hono-bun`: the member `apps/backend` (`backend`, no
+  > version) and `frontend/backend` → `backend@0.0.0` from the registry.
+  > Before the rule, the registry copy merged into the workspace node: its
+  > tuple and its integrity were lost in every conversion, and `frontend`'s
+  > dependency bound to the workspace.
 - Project-root authority comes only from a parse-captured native root or an
   explicit node with `workspacePath: ""`. A sole DAG root remains a regular
   package tuple; rootless input receives an empty neutral workspace manifest.

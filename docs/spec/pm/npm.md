@@ -258,7 +258,11 @@ node_modules/
 - **Find-up order.** A package's dependency resolves to the nearest copy: the
   package's own `node_modules` first, then its parent directory's, then each
   ancestor's, up to the project root. A lockfile records the tree, not the
-  edges, so a reader reconstructs each edge in this order. In lockfile v1 the
+  edges, so a reader reconstructs each edge in this order. Every enclosing
+  directory counts, not only `node_modules` ones: a workspace nested in another
+  workspace (`test/installation` inside `test`) reaches the outer workspace's
+  `node_modules` before the root's, in npm 8 and 11 alike; see
+  [npm-2 Quirks](../formats/npm-2.md#quirks). In lockfile v1 the
   tree is the nested `dependencies` object, and an entry's own nested
   `dependencies` are its own `node_modules`. npm 6 installs exactly the tree the
   lock records, and Node resolves the installed tree in this order. lockgraph's
@@ -764,6 +768,24 @@ integrity-origin rules are recorded in both versioned format specs and
 - **`workspaces` may be an object.** Besides the array form, npm accepts
   `{"packages": [...], "nohoist": [...]}`, and arborist itself writes it. A
   reader assuming an array will throw on real npm-authored fixtures.
+
+- **Arborist copies `workspaces` into every package's lock entry, not only the
+  root's.** It is one of the manifest keys `Shrinkwrap.metaFromNode` copies for
+  any node (with `license`, `engines`, `bin` and others), so a registry package
+  that declares workspaces keeps them in its `node_modules/<name>` entry. npm
+  ignores the field there.
+
+  > **Measured** · npm 8.19.4 and 11.21.3 · 2026-12-13 · a packed dependency
+  > with `"workspaces": ["vscode-extension"]` gets the field in its entry. With
+  > it deleted, `npm ci` passes and a write-enabled install does not restore it.
+
+- **A versionless root gets no `version` in the lock.** npm writes the root's
+  `version`, at the top level and in `packages[""]`, only when the root manifest
+  has one. A write-enabled install deletes an added `packages[""].version` that
+  the manifest does not have.
+
+  > **Measured** · npm 8.19.4 and 11.21.3 · 2026-12-13 · a root manifest
+  > `{"name": "probe-root", "private": true}`; `npm install --package-lock-only`.
 
 - **Tree shape is install-history-dependent.** Same `package.json`, different
   byte-level `package-lock.json` / `node_modules` nesting, depending on add

@@ -24,6 +24,10 @@ import {
   type NpmFamilyConfig,
   type NpmSidecar,
 } from '../../main/ts/formats/_npm-core.ts'
+import {
+  parse as parseLockgraph,
+  stringify as stringifyLockgraph,
+} from '../../main/ts/formats/lockgraph.ts'
 
 // A valid 88-char sha512 SRI (ms@2.1.3) that survives parseSri without being
 // dropped as empty.
@@ -184,9 +188,83 @@ describe('parse', () => {
     }
     expect(out.packages['']!.bundleDependencies).toBe(true)
   })
+
+  it("resolves a nested workspace's dependency from its parent workspace's node_modules", () => {
+    // npm 8 and 11 install `diff@5.2.0` once, under the `test` workspace, and
+    // the nested workspace `test/installation` finds it there before the root's.
+    const lock = v3Lock({
+      '': { name: 'root', version: '1.0.0', workspaces: ['test', 'test/installation'], dependencies: { diff: '4.0.2' } },
+      'node_modules/diff': { version: '4.0.2' },
+      'node_modules/inst': { resolved: 'test/installation', link: true },
+      'node_modules/t': { resolved: 'test', link: true },
+      test: { name: 't', version: '1.0.0', dependencies: { diff: '5.2.0' } },
+      'test/installation': { name: 'inst', version: '1.0.0', dependencies: { diff: '^5.0.0' } },
+      'test/node_modules/diff': { version: '5.2.0' },
+    })
+    const graph = parseV3(lock)
+    expect(graph.out('inst@1.0.0').map(edge => edge.dst)).toEqual(['diff@5.2.0'])
+    const out = JSON.parse(stringifyV3(graph)) as { packages: Record<string, unknown> }
+    expect(Object.keys(out.packages).filter(key => key.endsWith('/diff')).sort())
+      .toEqual(['node_modules/diff', 'test/node_modules/diff'])
+  })
 })
 
 describe('stringify', () => {
+  // A root manifest without a version: npm 8 and 11 write neither a top-level
+  // `version` nor `packages[""].version`, and a write-enabled install deletes
+  // an invented `packages[""].version`.
+  const versionlessRoot = (): string => JSON.stringify({
+    name: 'root',
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      '': { name: 'root', dependencies: { ms: '^2.1.3' } },
+      'node_modules/ms': { version: '2.1.3', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz', integrity: MS_SRI },
+    },
+  }, null, 2) + '\n'
+
+  it('writes no version for a root that has none, as npm does', () => {
+    const lock = versionlessRoot()
+    expect(stringifyV3(parseV3(lock))).toBe(lock)
+  })
+
+  it('writes no version for a versionless root after a lockgraph round trip', () => {
+    const lockgraph = stringifyLockgraph(parseV3(versionlessRoot()))
+    const out = JSON.parse(stringifyV3(parseLockgraph(lockgraph))) as {
+      version?: string
+      packages: Record<string, { version?: string }>
+    }
+    expect(out.version).toBeUndefined()
+    expect(out.packages['']!.version).toBeUndefined()
+  })
+
+  it('keeps a root version of 0.0.0 that the lock records', () => {
+    const lock = v3Lock({ '': { name: 'root', version: '0.0.0' } }, { version: '0.0.0' })
+    const out = JSON.parse(stringifyV3(parseV3(lock))) as {
+      version?: string
+      packages: Record<string, { version?: string }>
+    }
+    expect(out.version).toBe('0.0.0')
+    expect(out.packages['']!.version).toBe('0.0.0')
+  })
+
+  it('keeps the workspaces field npm copies into an installed package entry', () => {
+    const lock = v3Lock({
+      '': { name: 'root', version: '1.0.0', devDependencies: { wireit: '^0.14.0' } },
+      'node_modules/wireit': {
+        version: '0.14.13',
+        resolved: 'https://registry.npmjs.org/wireit/-/wireit-0.14.13.tgz',
+        integrity: MS_SRI,
+        dev: true,
+        workspaces: ['vscode-extension'],
+      },
+    })
+    const out = JSON.parse(stringifyV3(parseV3(lock))) as {
+      packages: Record<string, { workspaces?: unknown }>
+    }
+    expect(out.packages['node_modules/wireit']!.workspaces).toEqual(['vscode-extension'])
+  })
+
   it('does NOT synthesize packages[""].overrides for caller overrides — diagnoses instead', () => {
     // npm reads overrides from package.json, not the lock; the field is non-native,
     // so caller overrides surface INTEROP_OVERRIDE_NOT_PROJECTED (owed to a

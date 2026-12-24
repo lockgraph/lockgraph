@@ -203,6 +203,32 @@ linker (1.3.1, oven-sh/bun#29489; bunfig `globalStore`).
 - Hoisting tunables for the isolated store: `hoistPattern` (virtual-store
   hoisting) and `publicHoistPattern` (hoist to the **root** `node_modules`),
   pnpm-compatible globs.
+- **Lock keys are hoisted install paths; dependencies resolve by find-up.**
+  `bun.lock` records the hoisted tree, not the edges. The key `a/b` is
+  `node_modules/a/node_modules/b`, and `ws/b` is `node_modules/b` inside the
+  workspace whose key is `ws` (its name). A package's dependency is the
+  nearest copy: its own nested key first, then each ancestor's, then the top
+  level. A workspace starts from its own key, and the root from the top
+  level. A workspace is linked at its key, so a plain range that finds it
+  resolves to the workspace. Copies of one version under different parents
+  can therefore depend on different versions. A reader reconstructs every edge in this order; see
+  [bun-text Quirks](../formats/bun-text.md#quirks).
+- **Local and git packages install their dev dependencies.** A `file:`,
+  `link:`, `github:` or git package keeps its `devDependencies` in its lock
+  tuple, and bun installs them like regular dependencies. A registry package's
+  dev dependencies are neither recorded nor installed.
+- **Bundled dependencies come from the parent's tarball.** An entry marked
+  `"bundled": true` records a version, but bun installs the copy shipped
+  inside the parent package. The two can differ: for `npm@9.8.1`, the lock
+  records `npm/@npmcli/arborist` as 6.5.1, and the installed copy is 6.3.0.
+
+> **Measured** · bun 1.4.5 and 1.3.14 · 2026-12-13 · fourteen corpus locks installed with
+> `bun install --frozen-lockfile --linker hoisted`, with up to eleven workspaces
+> laid out from the lock's own manifests. Node's lookup over the installed tree
+> agrees with the key order above on every edge the lock decides, including 25
+> plain ranges that land on a workspace link; edges into a bundled subtree are
+> left out. bun 1.3.14 refuses one of the fourteen inputs as frozen. The `file:` behaviour was measured on a
+> one-package project.
 
 ### Global cache
 
@@ -522,6 +548,23 @@ migration would discard it for whatever default is configured, and lockgraph has
 registry configuration to reproduce that choice. An explicit tuple URL in a bun lock is
 parsed as the package's resolution, so a package from a custom registry is identified by its
 source, as it is when parsed from npm or Yarn Classic.
+
+**Tuple shapes bun refuses, and list spelling it rewrites.**
+
+- A registry tuple without its registry slot, `[id, {}, "<integrity>"]`, is not a bun
+  lock. bun 1.3.14 stops with `InvalidPackageInfo` and 1.4.5 with `InvalidLockfile`, at
+  slot 1. Each then ignores the lock and resolves again, so `--frozen-lockfile` fails with
+  "lockfile had changes". lockgraph still reads the integrity in slot 2 of that shape
+  ([bun-text Quirks](../formats/bun-text.md#quirks)).
+- bun writes a package's multi-value `os` and `cpu` lists padded, with a trailing comma:
+  `"os": [ "linux", "win32", "darwin", ]`. `--frozen-lockfile` also accepts the compact
+  `["linux", "win32", "darwin"]`, but a write-enabled install rewrites it to the padded form.
+  Other inline lists (`optionalPeers`) are compact.
+
+> **Measured** · bun 1.3.14, 1.4.5 · 2026-12-13 · the turborepo fixture
+> `lockfile-aware-caching` with its three workspaces laid out, and a fresh resolve of
+> `onnxruntime-node@1.15.1`. For `za01br/ai-agent-discord`, a write-enabled install of the
+> input and of lockgraph's output give byte-identical locks with both versions.
 
 ### Integrity verification
 

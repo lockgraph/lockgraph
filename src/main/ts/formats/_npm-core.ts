@@ -47,7 +47,7 @@ import {
   type TarballPayload,
 } from '../graph.ts'
 import { optimizeUnreachable } from './_optimize.ts'
-import { locateAuthoritativeRootNode, npmTopLevelRootName, rootManifestIdentity } from './_root-authority.ts'
+import { locateAuthoritativeRootNode, npmTopLevelRootName, recordRootManifestIdentity, rootManifestIdentity } from './_root-authority.ts'
 import { LockfileError } from '../api/errors.ts'
 import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
 import { parseSri, emitSriForRegistry, isEmptyIntegrity, sriRoundTrips, unparseableSriMembers } from '../recipe/integrity.ts'
@@ -721,13 +721,20 @@ function addNpmRootNode(context: NpmParseContext): void {
   }
   pathToId.set('', rootId)
   idToEntry.set(rootId, rootEntry)
-  builder.addNode({
+  const node: Node = {
     id: rootId,
     name: rootName,
     version: rootVersion,
     peerContext: [],
     workspacePath: '',
-  })
+  }
+  // npm writes the root's version only when its manifest has one. Record the
+  // absence, so a writer does not turn the synthesized `0.0.0` into a version.
+  if (rootEntry.version === undefined && lf.version === undefined) {
+    const name = rootEntry.name ?? lf.name
+    recordRootManifestIdentity(node, name === undefined ? {} : { name })
+  }
+  builder.addNode(node)
 }
 
 function indexNpmWorkspaceLinkNames(context: NpmParseContext): void {
@@ -1906,7 +1913,6 @@ export const NODE_MODULES_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'libc',
   'hasInstallScript',
   'link',
-  'workspaces',
 ])
 
 function buildNodeModulesEntry(
@@ -2157,6 +2163,10 @@ export {
   type NpmSidecar,
 }
 
+// Resolve a dependency the way npm does: the package's own `node_modules`,
+// then the `node_modules` of each enclosing directory up to the root. A
+// workspace nested in another (`test/installation` inside `test`) therefore
+// reaches `test/node_modules` before the root's.
 export function resolveDepTarget(srcPath: string, name: string, pathToId: Map<string, string>): string | undefined {
   const candidates: string[] = []
 
@@ -2170,7 +2180,8 @@ export function resolveDepTarget(srcPath: string, name: string, pathToId: Map<st
     } else if (current.startsWith('node_modules/')) {
       current = ''
     } else {
-      current = ''
+      const slash = current.lastIndexOf('/')
+      current = slash >= 0 ? current.slice(0, slash) : ''
     }
     candidates.push(current === '' ? `node_modules/${name}` : `${current}/node_modules/${name}`)
   }

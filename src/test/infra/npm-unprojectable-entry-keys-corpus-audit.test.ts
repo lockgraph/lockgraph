@@ -24,7 +24,10 @@ const suite = corpusAvailable ? describe : describe.skip
 // Present in the corpus, absent from the projection. Named here as the audit's
 // subject, not as the implementation's rule — the retention predicate asks the
 // key set, never this list.
-const UNPROJECTABLE_WITNESSES = ['hasShrinkwrap', 'devOptional', 'extraneous'] as const
+// `workspaces` on an installed entry is the package's own manifest field, which
+// npm 8 and 11 copy into the lock; it is an array or a record, so it is compared
+// by value.
+const UNPROJECTABLE_WITNESSES = ['hasShrinkwrap', 'devOptional', 'extraneous', 'workspaces'] as const
 
 type Census = {
   readonly replayed: number
@@ -77,7 +80,7 @@ function measure(): Census {
       for (const witness of UNPROJECTABLE_WITNESSES) {
         if (entry[witness] === undefined) continue
         present[witness] = (present[witness] ?? 0) + 1
-        if (isRecord(emittedEntry) && emittedEntry[witness] === entry[witness]) {
+        if (isRecord(emittedEntry) && JSON.stringify(emittedEntry[witness]) === JSON.stringify(entry[witness])) {
           survived[witness] = (survived[witness] ?? 0) + 1
         } else {
           dropped[witness]?.push(`${file}:${path}`)
@@ -123,6 +126,7 @@ suite('npm unprojectable entry keys corpus audit', () => {
     )
     expect(census.dropped.hasShrinkwrap).toEqual([])
     expect(census.dropped.devOptional).toEqual([])
+    expect(census.dropped.workspaces).toEqual([])
     // The remaining `extraneous` losses sit on workspace / external-workspace
     // paths, which the installed-entry carrier does not own. They belong to the
     // separately routed workspace-topology item and are bounded, not fixed.

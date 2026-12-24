@@ -33,6 +33,7 @@ import {
   type ModifyDiagnostic,
 } from './diagnostics.ts'
 import { pruneOrphanTarballs } from './tarball-gc.ts'
+import { reclaimWorkspaceId, yieldWorkspaceId } from './workspace-identity.ts'
 
 export interface ReplaceVersionSelector {
   name:       string
@@ -98,10 +99,12 @@ export async function replaceVersion(
 
   // 2. Enumerate matched nodes.
   const fromRange = selector.fromRange ?? '*'
+  // Installed copies only: a workspace member is the project's own package,
+  // not a version this replaces.
   const matched: Node[] = []
   for (const id of graph.byName(selector.name)) {
     const node = graph.getNode(id)
-    if (node === undefined) continue
+    if (node === undefined || node.workspacePath !== undefined) continue
     if (matchesRange(node.version, fromRange)) matched.push(node)
   }
 
@@ -137,6 +140,9 @@ export async function replaceVersion(
       continue
     }
 
+    // A workspace that holds the target id makes way: it takes its `+src=` id,
+    // and the copy gets the bare one.
+    currentGraph = yieldWorkspaceId(currentGraph, targetId)
     const existing = currentGraph.getNode(targetId)
     // Applying one replacement to one matched node is always one of two graph
     // operations, and they are not variants of each other.
@@ -208,6 +214,7 @@ export async function replaceVersion(
       recentlyAdded.add(targetId)
       added.push(targetId)
       emit(replacedDiag)
+      currentGraph = reclaimWorkspaceId(currentGraph, node.name, node.version)
       continue
     }
 
@@ -255,6 +262,7 @@ export async function replaceVersion(
     }
     for (const d of rewireDiags) emit(d)
     emit(mergeReplacedDiag)
+    currentGraph = reclaimWorkspaceId(currentGraph, node.name, node.version)
   }
 
   return {

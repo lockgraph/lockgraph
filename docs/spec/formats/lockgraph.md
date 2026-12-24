@@ -424,6 +424,14 @@ and its `codeload.github.com` tarball deps carry a discriminating resolution but
 removes the inference entirely. This matches the format's
 [store-everything](#design-rationale) posture and the way `patch=` is handled.
 
+A workspace row (`ws=`) carries `src=` too when its source lock gave the member
+a workspace discriminator: bun-text does so when a registry package shares the
+member's `name@version`, and the installed copy keeps the bare NodeId (see
+[bun-text Quirks](./bun-text.md#quirks)). That value is the first 16 hex digits
+of the sha256 of `workspace\0<path>`, not a function of any resolution, so it is
+one more reason the slot is stored rather than re-derived. Writing the graph back
+as bun-text drops it; the next bun-text parse derives it again from the lock.
+
 #### Recomposition — store facts, derive mechanics
 
 The resolved tarball URL of a registry package is **not a fact, it is a

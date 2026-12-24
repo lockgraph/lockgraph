@@ -554,6 +554,17 @@ function canonicalSourceStringOf(resolution: ResolutionCanonical): string | unde
   }
 }
 
+/**
+ * The `+src=` discriminator of a workspace member that shares its
+ * `<name>@<version>` with a package installed from elsewhere (a registry copy
+ * of the same name and version). Only the workspace takes it, so the other
+ * copy keeps its bare NodeId. The value depends on the workspace path alone,
+ * so the same lock always gives the same NodeId.
+ */
+export function workspaceSourceDiscriminator(workspacePath: string): string {
+  return sha256Prefix16(`workspace\0${workspacePath}`)
+}
+
 function sha256Prefix16(input: string): string {
   return createHash('sha256').update(input, 'utf8').digest('hex').slice(0, 16)
 }

@@ -73,6 +73,7 @@ import {
   parse as parseResolution,
   registryTarballUrl,
   sourceDiscriminatorOf,
+  workspaceSourceDiscriminator,
   type ResolutionCanonical,
 } from '../recipe/resolution.ts'
 
@@ -189,9 +190,11 @@ const KNOWN_WORKSPACE_MANIFEST_KEYS = [
   'peerDependencies',
 ] as const
 
+// A name -> NodeId lookup for one consumer's dependencies.
+type NameLookup = Pick<ReadonlyMap<string, string>, 'get'>
+
 interface BunTextPackageEntry {
   id: string
-  regular?: boolean
   inner?: BunTextInner
   integrity?: string
 }
@@ -210,6 +213,8 @@ interface BunTextParseContext {
   readonly rootId: string
   readonly seenNodeIds: Set<string>
   readonly entriesByKey: Map<string, BunTextPackageEntry>
+  /** `<name>@<version>` of every installed tuple whose NodeId is bare. */
+  readonly installedIdentities: ReadonlySet<string>
 }
 
 interface BunTextFidelity {
@@ -288,12 +293,20 @@ export function rebindAdapterState(
   if (sidecar === undefined) return { graph: target, invalidated: [] }
   const pruned = pruneSidecar(sidecar, target)
   rememberSidecar(target, pruned)
+  const follow = followWorkspaceRenames(sidecar, target)
+  const kept = (id: string, has: (id: string) => boolean): boolean => {
+    const next = follow(id)
+    return next !== undefined && has(next)
+  }
   const invalidated = [
-    ...[...sidecar.nodes.keys()].filter(id => !pruned.nodes.has(id)),
+    ...[...sidecar.nodes.keys()].filter(id => !kept(id, next => pruned.nodes.has(next))),
     ...[...sidecar.workspaceByPath.entries()]
-      .filter(([path, id]) => pruned.workspaceByPath.get(path) !== id)
+      .filter(([path, id]) => !kept(id, next => pruned.workspaceByPath.get(path) === next))
       .map(([path]) => `workspace:${path}`),
-    ...[...sidecar.peerDeclarations.keys()].filter(key => !pruned.peerDeclarations.has(key)),
+    ...[...sidecar.peerDeclarations.keys()].filter(key => {
+      const bar = key.indexOf('|')
+      return bar < 0 || !kept(key.slice(0, bar), next => pruned.peerDeclarations.has(`${next}${key.slice(bar)}`))
+    }),
   ].sort()
   return { graph: target, invalidated }
 }
@@ -362,26 +375,21 @@ export function parse(
   registerDeclaredWorkspaces(context)
 
   // Pass 2: emit workspace-manifest edges. workspace-protocol ranges resolve
-  // via `workspaceByPath` (member name lookup); plain ranges resolve via
-  // the flat package index.
-  const packageByName = buildPackageByName(context.entriesByKey)
-  addWorkspaceManifestEdges(context, packageByName)
+  // via `workspaceByPath` (member name lookup); plain ranges resolve from the
+  // workspace's own `packages` key up to the top level (`scopeOfConsumer`).
+  const childrenByParent = buildChildrenByParent(context.entriesByKey)
+  addWorkspaceManifestEdges(context, childrenByParent)
 
-  // Pass 3: emit packages inner-block edges. Resolution uses a per-consumer
-  // scoped index, since bun de-hoists conflicting entries under `<consumer>/<dep>`
-  // packages keys and those shadow the flat lookup for that consumer.
+  // Pass 3: emit packages inner-block edges, resolved from each entry's own
+  // key up to the top level.
   //
   // A single NodeId can appear under multiple `packages` keys — via npm-alias
   // siblings (`string-width` + `string-width-cjs`, both `string-width@4.2.3`)
-  // and via de-hoist keys (`<consumer>/<dep>`). Node registration already
-  // dedups on NodeId (`seenNodeIds`), but `entriesByKey` keeps one entry per
-  // key, so without a guard `addBlockEdges` re-emits the identical
-  // `(src, dep, kind)` edge 2-3× → seal `duplicate edge`. Emit each source
-  // node's inner-block exactly once; the first key wins (its de-hoist scope
-  // applies). The package's own dependency set is invariant across its keys,
-  // so collapsing is lossless — stringify re-expands one tuple per
-  // name@version regardless.
-  addPackageEntryEdges(context, packageByName)
+  // and as copies under different consumers. Each copy resolves its
+  // dependencies from its own place in the tree, so two copies of one version
+  // can bind a dependency to different versions; every copy contributes its
+  // edges, and an edge two copies share is added once.
+  addPackageEntryEdges(context, childrenByParent)
 
   // -- Top-level fidelity blocks (spec/formats/bun-text.md) ----
   // Capture `overrides` / `trustedDependencies` / `patchedDependencies`
@@ -441,17 +449,20 @@ function createBunParseContext(lf: BunTextLockfile, options: BunTextParseOptions
   const rootManifest = workspaces[''] ?? { name: '' }
   const rootName = rootManifest.name || '.'
   const rootVersion = rootManifest.version ?? '0.0.0'
-  const rootId = `${rootName}@${rootVersion}`
+  const packages = lf.packages as Record<string, unknown[]>
+  const installedIdentities = bareInstalledIdentities(packages, options)
+  const root = workspaceIdentity(installedIdentities, rootName, rootVersion, '')
+  const rootId = root.id
   builder.addNode({
     id: rootId,
     name: rootName,
     version: rootVersion,
     peerContext: [],
     workspacePath: '',
+    ...(root.source === undefined ? {} : { source: root.source }),
   })
   workspaceByPath.set('', rootId)
   workspaceSidecar.set('', { path: '', manifest: rootManifest })
-  const packages = lf.packages as Record<string, unknown[]>
   const seenNodeIds = new Set<string>([rootId])
   const entriesByKey = new Map<string, BunTextPackageEntry>()
   return {
@@ -468,7 +479,43 @@ function createBunParseContext(lf: BunTextLockfile, options: BunTextParseOptions
     rootId,
     seenNodeIds,
     entriesByKey,
+    installedIdentities,
   }
+}
+
+// A workspace member and a package installed from elsewhere can share one
+// `<name>@<version>`. A member `backend` with no version is `backend@0.0.0`,
+// and so is a registry package `backend@0.0.0` that another member depends
+// on. One NodeId cannot hold both, so on that collision the workspace takes a
+// `+src=` discriminator derived from its path, and the installed copy keeps
+// the bare id. With no collision the workspace id stays bare. Both depend only
+// on the lock, so a lock always parses to the same NodeIds.
+function workspaceIdentity(
+  installedIdentities: ReadonlySet<string>,
+  name: string,
+  version: string,
+  path: string,
+): { id: string; source?: string } {
+  const bare = `${name}@${version}`
+  if (!installedIdentities.has(bare)) return { id: bare }
+  const source = workspaceSourceDiscriminator(path)
+  return { id: serializeNodeId(name, version, [], undefined, source), source }
+}
+
+function bareInstalledIdentities(
+  packages: Record<string, unknown[]>,
+  options: BunTextParseOptions,
+): Set<string> {
+  const identities = new Set<string>()
+  for (const raw of Object.values(packages)) {
+    if (!Array.isArray(raw) || raw.length < 2 || typeof raw[0] !== 'string') continue
+    const parsed = parsePackageId(raw[0])
+    if (parsed === undefined || parsed.version.startsWith('workspace:')) continue
+    const resolution = bunTupleResolution(parsed.name, parsed.version, raw[1], options.registryFor)
+    if (resolution !== undefined && sourceDiscriminatorOf(resolution) !== undefined) continue
+    identities.add(`${parsed.name}@${parsed.version}`)
+  }
+  return identities
 }
 
 // Snapshot each `workspaces` entry's unmodelled keys once, after every
@@ -569,7 +616,8 @@ function registerDeclaredWorkspaces(context: BunTextParseContext): void {
     const memberName = manifest.name
     if (typeof memberName !== 'string' || memberName.length === 0) continue
     const memberVersion = manifest.version ?? '0.0.0'
-    const memberId = `${memberName}@${memberVersion}`
+    const member = workspaceIdentity(context.installedIdentities, memberName, memberVersion, path)
+    const memberId = member.id
     if (!context.seenNodeIds.has(memberId)) {
       context.seenNodeIds.add(memberId)
       context.builder.addNode({
@@ -578,6 +626,7 @@ function registerDeclaredWorkspaces(context: BunTextParseContext): void {
         version: memberVersion,
         peerContext: [],
         workspacePath: path,
+        ...(member.source === undefined ? {} : { source: member.source }),
       })
     }
     context.workspaceByPath.set(path, memberId)
@@ -587,17 +636,22 @@ function registerDeclaredWorkspaces(context: BunTextParseContext): void {
 
 function addWorkspaceManifestEdges(
   context: BunTextParseContext,
-  packageByName: Map<string, string>,
+  childrenByParent: ReadonlyMap<string, ReadonlyMap<string, string>>,
 ): void {
   for (const [path, workspace] of context.workspaceSidecar) {
     const srcId = context.workspaceByPath.get(path)
     if (srcId === undefined) continue
+    // bun keys a workspace by its name; a member with no `packages` entry
+    // still nests its own conflicting dependencies under that name.
+    const workspaceKey = path === ''
+      ? ''
+      : context.nodeSidecar.get(srcId)?.packagesKey ?? workspace.manifest.name ?? ''
     addBlockEdges(
       context.builder,
       context.diagnostics,
       srcId,
       workspace.manifest,
-      packageByName,
+      scopeOfConsumer(workspaceKey, childrenByParent),
       context.workspaceByPath,
       context.peerDeclarations,
       'workspace',
@@ -607,23 +661,21 @@ function addWorkspaceManifestEdges(
 
 function addPackageEntryEdges(
   context: BunTextParseContext,
-  packageByName: Map<string, string>,
+  childrenByParent: ReadonlyMap<string, ReadonlyMap<string, string>>,
 ): void {
-  const emittedSrc = new Set<string>()
+  const emitted = new Set<string>()
   for (const [packagesKey, entry] of context.entriesByKey) {
     if (entry.inner === undefined) continue
-    if (emittedSrc.has(entry.id)) continue
-    emittedSrc.add(entry.id)
-    const consumerScope = buildConsumerScope(packagesKey, context.entriesByKey, packageByName)
     addBlockEdges(
       context.builder,
       context.diagnostics,
       entry.id,
       entry.inner,
-      consumerScope,
+      scopeOfConsumer(packagesKey, childrenByParent),
       undefined,
       context.peerDeclarations,
       'package',
+      emitted,
     )
   }
 }
@@ -680,7 +732,8 @@ function registerWorkspacePackageEntry(
   }
   const wsManifest = context.workspaces[parsed.path]
   const wsVersion = wsManifest?.version ?? '0.0.0'
-  const wsId = `${parsed.name}@${wsVersion}`
+  const workspace = workspaceIdentity(context.installedIdentities, parsed.name, wsVersion, parsed.path)
+  const wsId = workspace.id
   if (!context.seenNodeIds.has(wsId)) {
     context.seenNodeIds.add(wsId)
     context.builder.addNode({
@@ -689,6 +742,7 @@ function registerWorkspacePackageEntry(
       version: wsVersion,
       peerContext: [],
       workspacePath: parsed.path,
+      ...(workspace.source === undefined ? {} : { source: workspace.source }),
     })
   }
   context.workspaceByPath.set(parsed.path, wsId)
@@ -719,11 +773,25 @@ function registerRegularPackageEntry(
   const resolution = bunTupleResolution(name, version, raw[1], context.options.registryFor)
   const source = resolution === undefined ? undefined : sourceDiscriminatorOf(resolution)
   const nodeId = serializeNodeId(name, version, [], undefined, source)
-  const inner = (raw.length >= 3 && raw[2] !== null && typeof raw[2] === 'object' && !Array.isArray(raw[2]))
-    ? raw[2] as BunTextInner
+  // A registry tuple is `[id, registry, inner, integrity]`. A `file:`, `link:`,
+  // `github:` or git tuple has no registry slot: `[id, inner]`, or
+  // `[id, inner, <commit>]` for git. A two-slot workspace ref is read as a
+  // workspace member elsewhere and contributes no package edges here.
+  const innerSlot = typeof raw[1] === 'string' ? raw[2]
+    : version.startsWith('workspace:') ? undefined
+      : raw[1]
+  const inner = innerSlot !== null && typeof innerSlot === 'object' && !Array.isArray(innerSlot)
+    ? innerSlot as BunTextInner
     : undefined
-  const integrity = raw.length >= 4 && typeof raw[3] === 'string' && raw[3].length > 0
-    ? raw[3] as string
+  // The integrity is slot 3 of a 4-slot tuple. A tuple with no registry slot
+  // that carries one has it in slot 2: `[id, inner, integrity]`. bun 1.3 and
+  // 1.4 refuse that shape, but the checksum is in the lock, so it is kept. A git
+  // tuple's slot 2 is a commit, not an SRI, and is not read as one.
+  const integritySlot = raw.length >= 4 ? raw[3]
+    : raw.length === 3 && typeof raw[1] !== 'string' && isSriString(raw[2]) ? raw[2]
+      : undefined
+  const integrity = typeof integritySlot === 'string' && integritySlot.length > 0
+    ? integritySlot
     : undefined
 
   if (!context.seenNodeIds.has(nodeId)) {
@@ -741,7 +809,13 @@ function registerRegularPackageEntry(
     ...(typeof raw[1] === 'string' ? { registrySlot: raw[1] } : {}),
     ...(resolution === undefined ? {} : { registryResolution: resolution }),
   })
-  context.entriesByKey.set(packagesKey, { id: nodeId, inner, integrity, regular: true })
+  context.entriesByKey.set(packagesKey, { id: nodeId, inner, integrity })
+}
+
+function isSriString(value: unknown): value is string {
+  return typeof value === 'string'
+    && unparseableSriMembers(value).length === 0
+    && !isEmptyIntegrity(parseSri(value, 'sri'))
 }
 
 function bunTupleResolution(
@@ -1011,11 +1085,19 @@ export function enrich(
 
   const addMemberNodes: Node[] = []
   const memberReplacements: Node[] = []
+  // A member path the graph already holds is settled. The workspace there may
+  // carry a `+src=` id because an installed copy shares its `<name>@<version>`,
+  // and that copy is not the member.
+  const heldPaths = new Set<string>()
+  for (const node of graph.nodes()) {
+    if (node.workspacePath !== undefined) heldPaths.add(node.workspacePath)
+  }
 
   for (const node of graph.nodes()) {
     if (node.workspacePath !== undefined) continue
     const member = memberByName.get(node.name)
     if (member === undefined) continue
+    if (heldPaths.has(member.path)) continue
     if (member.manifest.version !== undefined && node.version !== member.manifest.version) continue
     const payload = graph.tarball({ name: node.name, version: node.version })
     if (payload !== undefined && Object.keys(payload).some(key => key !== 'resolution')) continue
@@ -1023,6 +1105,7 @@ export function enrich(
   }
 
   for (const [name, { path, manifest }] of memberByName) {
+    if (heldPaths.has(path)) continue
     const memberVersion = manifest.version ?? '0.0.0'
     const memberId = `${name}@${memberVersion}`
     const existing = graph.getNode(memberId)
@@ -1099,10 +1182,13 @@ export function addBlockEdges(
   diagnostics: Diagnostic[],
   srcId: string,
   blocks: BunTextDepBlocks,
-  byName: Map<string, string>,
+  byName: NameLookup,
   workspaceByPath: Map<string, string> | undefined,
   peerDeclarations: Map<string, string>,
   channel?: 'workspace' | 'package',
+  // Keys of edges and unresolved declarations already added for a node, when
+  // several copies of it contribute the same block.
+  emitted?: Set<string>,
 ): void {
   const sections: Array<[EdgeKind, Record<string, string> | undefined]> = [
     ['dep', blocks.dependencies],
@@ -1120,6 +1206,9 @@ export function addBlockEdges(
       const dstId = workspaceByPath !== undefined && isWorkspaceProtocolRange(range)
         ? resolveWorkspaceTarget(depName, workspaceByPath)
         : byName.get(depName)
+      const emittedKey = `${srcId}\u0000${kind}\u0000${depName}\u0000${dstId ?? ''}`
+      if (emitted?.has(emittedKey)) continue
+      emitted?.add(emittedKey)
       if (dstId === undefined) {
         diagnostics.push({
           code: 'BUN_TEXT_UNRESOLVED_DEP',
@@ -1284,41 +1373,61 @@ function parseWorkspaceRef(token: string): { name: string; path: string } | unde
   return { name, path }
 }
 
-// Build a flat depname -> NodeId index from `packages` keys (regular entries
-// only; workspace refs resolve via `workspaceByPath`). Scoped names (`@foo/bar`)
-// are top-level keys c a single `/` and a leading `@`; de-hoisted entries
-// (`<consumer>/<dep>`) carry a `/` without the leading `@` and are SKIPPED here —
-// `buildConsumerScope` layers them in per-consumer.
-function buildPackageByName(entries: ReadonlyMap<string, BunTextPackageEntry>): Map<string, string> {
-  const byName = new Map<string, string>()
-  for (const [packagesKey, entry] of entries) {
-    if (!entry.regular) continue
-    if (!packagesKey.includes('/') || packagesKey.startsWith('@')) {
-      if (!byName.has(packagesKey)) {
-        byName.set(packagesKey, entry.id)
-      }
-    }
+// A `packages` key is the package's install directory: `a/b` is
+// node_modules/a/node_modules/b, and `ws/b` is node_modules/b inside the
+// workspace keyed `ws`. A scoped name (`@foo/bar`) is one segment of two parts.
+function packagesKeySegments(key: string): string[] {
+  const parts = key === '' ? [] : key.split('/')
+  const segments: string[] = []
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as string
+    segments.push(part.startsWith('@') && i + 1 < parts.length ? `${part}/${parts[++i] as string}` : part)
   }
-  return byName
+  return segments
 }
 
-function buildConsumerScope(
-  consumerKey: string,
-  entries: ReadonlyMap<string, BunTextPackageEntry>,
-  flatByName: Map<string, string>,
-): Map<string, string> {
-  // Returns a name -> NodeId map with de-hoisted overrides applied.
-  // De-hoisted keys: `<consumerKey>/<dep-name>`.
-  const scoped = new Map<string, string>(flatByName)
-  const prefix = `${consumerKey}/`
-  for (const [pkgKey, entry] of entries) {
-    if (!entry.regular) continue
-    if (!pkgKey.startsWith(prefix)) continue
-    const localName = pkgKey.slice(prefix.length)
-    // De-hoist shadows the flat-hoist key for this consumer.
-    scoped.set(localName, entry.id)
+// Index entries by the key they are installed under: parent key -> package
+// name -> NodeId. The top level is the parent `''`. A workspace ref is indexed
+// too: bun links the workspace at its key, so a plain range that finds it
+// resolves to the workspace. A `workspace:` range resolves through
+// `workspaceByPath` instead.
+function buildChildrenByParent(entries: ReadonlyMap<string, BunTextPackageEntry>): Map<string, Map<string, string>> {
+  const childrenByParent = new Map<string, Map<string, string>>()
+  for (const [packagesKey, entry] of entries) {
+    const segments = packagesKeySegments(packagesKey)
+    const name = segments.pop()
+    if (name === undefined) continue
+    const parent = segments.join('/')
+    let children = childrenByParent.get(parent)
+    if (children === undefined) childrenByParent.set(parent, children = new Map())
+    if (!children.has(name)) children.set(name, entry.id)
   }
-  return scoped
+  return childrenByParent
+}
+
+// Resolve a dependency the way bun installs it and Node finds it: the
+// consumer's own nested entries first (`<consumer>/<dep>`), then the entries
+// under each ancestor key, then the top level. A workspace's own key is its
+// `packages` key, and the root workspace's is `''`.
+function scopeOfConsumer(
+  consumerKey: string,
+  childrenByParent: ReadonlyMap<string, ReadonlyMap<string, string>>,
+): NameLookup {
+  const segments = packagesKeySegments(consumerKey)
+  const chain: Array<ReadonlyMap<string, string>> = []
+  for (let depth = segments.length; depth >= 0; depth--) {
+    const children = childrenByParent.get(segments.slice(0, depth).join('/'))
+    if (children !== undefined) chain.push(children)
+  }
+  return {
+    get(name) {
+      for (const children of chain) {
+        const id = children.get(name)
+        if (id !== undefined) return id
+      }
+      return undefined
+    },
+  }
 }
 
 function resolveWorkspaceTarget(name: string, workspaceByPath: Map<string, string>): string | undefined {
@@ -1636,8 +1745,23 @@ function renderBlockArray(arr: unknown[], depth: number): string {
 function renderInlineObject(obj: Record<string, unknown>): string {
   const keys = Object.keys(obj)
   if (keys.length === 0) return '{}'
-  const parts = keys.map(k => `${JSON.stringify(k)}: ${renderInlineValue(obj[k])}`)
+  const parts = keys.map(k => {
+    const value = obj[k]
+    const rendered = SPACED_LIST_KEYS.has(k) && Array.isArray(value) ? renderSpacedList(value) : renderInlineValue(value)
+    return `${JSON.stringify(k)}: ${rendered}`
+  })
   return `{ ${parts.join(', ')} }`
+}
+
+// bun writes a package's `os` and `cpu` lists spaced, with a trailing comma:
+// `"os": [ "linux", "win32", ]`. bun 1.3.14 and 1.4.5 do so in a fresh lock
+// and when they rewrite one, so a compact list is rewritten by a
+// write-enabled install. Every other inline list is compact:
+// `"optionalPeers": ["a", "b"]`. A single value is a string, not a list.
+const SPACED_LIST_KEYS = new Set(['os', 'cpu'])
+
+function renderSpacedList(items: readonly unknown[]): string {
+  return items.length === 0 ? '[]' : `[ ${items.map(item => `${renderInlineValue(item)}, `).join('')}]`
 }
 
 // The `packages` block is rendered unlike every other object, in two ways that
@@ -1715,7 +1839,24 @@ function chooseNodeEmitKey(
   // form is admittedly non-canonical, but bun's de-hoisting layer outside this
   // adapter's reach — mutator-added duplicates fall back here.
   if (alreadyEmitted[node.name] === undefined) return node.name
+  // The name is taken at the top level (by another version, or by a workspace
+  // of the same name), so bun installs this copy under its consumer:
+  // `<consumer key>/<name>`. That needs a single consumer with a known key.
+  const nested = keyUnderConsumer(graph, node, sidecar)
+  if (nested !== undefined && alreadyEmitted[nested] === undefined) return nested
   return `${node.name}@${node.version}`
+}
+
+function keyUnderConsumer(graph: Graph, node: Node, sidecar: BunTextSidecar | undefined): string | undefined {
+  const consumers = new Set(graph.in(node.id).map(edge => edge.src))
+  if (consumers.size !== 1) return undefined
+  const [consumerId] = consumers
+  const consumer = graph.getNode(consumerId!)
+  if (consumer === undefined || consumer.workspacePath === '') return undefined
+  const prefix = consumer.workspacePath !== undefined
+    ? consumer.name
+    : sidecar?.nodes.get(consumer.id)?.packagesKey
+  return prefix === undefined ? undefined : `${prefix}/${node.name}`
 }
 
 // The alias every incoming dependency declaration agrees on, or undefined.
@@ -1792,31 +1933,60 @@ function reportPeerVirt(
 
 // === OPTIMIZE ===============================================================
 
+// Where a node's adapter state lives in `graph`: under the same id, or, for a
+// workspace whose NodeId changed while its path stayed, under its new id. A
+// workspace takes a `+src=` id when an installed copy of its
+// `<name>@<version>` arrives, and drops it when that copy goes. The id it left
+// may then name the installed copy, which has none of the workspace's state,
+// and the id it took had none before. Undefined: the state has no node.
+function followWorkspaceRenames(sidecar: BunTextSidecar, graph: Graph): (id: string) => string | undefined {
+  const reachableIds = new Set<string>()
+  const idByPath = new Map<string, string>()
+  for (const node of graph.nodes()) {
+    reachableIds.add(node.id)
+    if (node.workspacePath !== undefined) idByPath.set(node.workspacePath, node.id)
+  }
+  const renamed = new Map<string, string>()
+  for (const [path, nodeId] of sidecar.workspaceByPath) {
+    const current = idByPath.get(path)
+    if (current !== undefined && current !== nodeId) renamed.set(nodeId, current)
+  }
+  const renamedTo = new Set(renamed.values())
+  return id => {
+    const next = renamed.get(id)
+    if (next !== undefined) return next
+    return reachableIds.has(id) && !renamedTo.has(id) ? id : undefined
+  }
+}
+
 function pruneSidecar(sidecar: BunTextSidecar, graph: Graph): BunTextSidecar {
-  const reachableIds = new Set(Array.from(graph.nodes(), node => node.id))
+  const follow = followWorkspaceRenames(sidecar, graph)
   const nodes = new Map<string, BunTextNodeSidecar>()
   for (const [nodeId, sc] of sidecar.nodes) {
-    if (reachableIds.has(nodeId)) nodes.set(nodeId, sc)
+    const id = follow(nodeId)
+    if (id !== undefined) nodes.set(id, sc)
   }
   const workspaceByPath = new Map<string, string>()
   for (const [path, nodeId] of sidecar.workspaceByPath) {
-    if (reachableIds.has(nodeId)) workspaceByPath.set(path, nodeId)
+    const id = follow(nodeId)
+    if (id !== undefined) workspaceByPath.set(path, id)
+  }
+  const peerDeclarations = new Map<string, string>()
+  for (const [key, range] of sidecar.peerDeclarations) {
+    const bar = key.indexOf('|')
+    const id = bar < 0 ? undefined : follow(key.slice(0, bar))
+    if (id !== undefined) peerDeclarations.set(`${id}${key.slice(bar)}`, range)
   }
   return {
     configVersion: sidecar.configVersion,
     nativePackages: sidecar.nativePackages,
     exactPackageReplay: false,
-    rootId: sidecar.rootId !== undefined && reachableIds.has(sidecar.rootId) ? sidecar.rootId : undefined,
+    rootId: sidecar.rootId === undefined ? undefined : follow(sidecar.rootId),
     rootManifest: sidecar.rootManifest,
     workspaces: new Map(sidecar.workspaces),
     workspaceByPath,
     nodes,
-    peerDeclarations: new Map(
-      Array.from(sidecar.peerDeclarations).filter(([key]) => {
-        const [srcId] = key.split('|')
-        return srcId !== undefined && reachableIds.has(srcId)
-      }),
-    ),
+    peerDeclarations,
     // Top-level fidelity blocks are project-global (not per-node), so they
     // survive an orphan-prune verbatim — pruning unreachable nodes never
     // invalidates a declared override / trusted / patched entry.

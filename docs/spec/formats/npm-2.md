@@ -121,6 +121,27 @@ this is only how npm-2 *carries* it.
   rebound output follows that producer rule. An explicit source-authored empty mirror is
   nevertheless replayed by the original parsed Graph; source layout is
   authoritative for an unmodified same-format replay.
+- A `packages` key is an install directory, and a dependency binds to the
+  nearest copy: `<key>/node_modules/<dep>`, then the `node_modules` of each
+  enclosing directory, up to the root's `node_modules/<dep>`. A `node_modules`
+  segment is skipped, not searched: `a/node_modules/b` looks in
+  `a/node_modules/b/node_modules`, then `a/node_modules`, then the root's. A
+  workspace inside another workspace (`test/installation` inside `test`)
+  therefore reaches `test/node_modules` before the root's. Parse binds edges in
+  this order, and emit uses the same order to decide whether a copy must be
+  nested.
+
+  > **Measured** · npm 8.19.4 and 11.21.3 · 2026-12-13 · a root with workspaces
+  > `test` and `test/installation`, where the root needs `diff@4.0.2`, `test`
+  > needs `diff@5.2.0`, and `test/installation` needs `diff@^5.0.0`. Both
+  > versions install `diff@5.2.0` once, at `test/node_modules/diff`, and
+  > `npm ls` binds `test/installation` to it. Arborist's `loadVirtual` binds the
+  > same way on puppeteer's lock (`test/installation` to
+  > `test/node_modules/diff`), where every non-peer edge npm binds equals
+  > lockgraph's. A lookup that jumped from a workspace straight to the root
+  > bound the synthetic lock's edge to `diff@4.0.2`, outside the range, and left
+  > puppeteer's unresolved. Only that lock in the corpus has a workspace nested
+  > in another.
 - The empty-string key `""` is the *root project itself*, not a workspace.
 - The whole source-authored `packages[""]` object is a native replay carrier
   shared by npm-2 and npm-3. This preserves root manifest metadata such as `license`,
@@ -160,6 +181,30 @@ this is only how npm-2 *carries* it.
   > primed only by the source install · a lock keeping
   > `packages["node_modules/ganache-core"].hasShrinkwrap` installs; a clone
   > differing only by that key's deletion fails `ENOTCACHED`.
+
+  `workspaces` on an installed entry is another such key. npm copies a
+  package's own manifest field into its lock entry, as it does `license`, so a
+  registry package that declares workspaces keeps them in the lock. The
+  canonical package projection does not model it, so the exact-path record
+  carries it.
+
+  > **Measured** · npm 8.19.4 and 11.21.3 · 2026-12-13 · a fresh install of a
+  > packed dependency whose manifest has `"workspaces": ["vscode-extension"]`
+  > writes that field into `packages["node_modules/<dep>"]`. With the field
+  > deleted, `npm ci` passes and a write-enabled `npm install` keeps the lock
+  > as it is, so a dropped field is a silent loss npm does not repair.
+- The root's `version` is written only when the root manifest has one. Neither
+  the top-level `version` nor `packages[""].version` exists for a versionless
+  root. The graph still keys that root with the neutral `0.0.0`, recorded as a
+  placeholder (the lockgraph format writes `placeholder=version` on its row), and
+  the npm-2, npm-3 and npm-4 writers do not turn the placeholder into a version.
+  npm-1 is not covered by this rule.
+
+  > **Measured** · npm 8.19.4 and 11.21.3 · 2026-12-13 · a root manifest with no
+  > `version` gives a lock with neither field. A lock with an added
+  > `"version": "0.0.0"` in both places passes `npm ci`, but a write-enabled
+  > `npm install` or `npm install --package-lock-only` deletes
+  > `packages[""].version` (it leaves the top-level one).
 - Physical installed placements remain authoritative even when their package
   identity equals the root project or a workspace manifest node. Same-format
   replay emits exactly the source-authored placements for those manifest
