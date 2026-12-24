@@ -135,6 +135,10 @@ const V5_LOCKFILE_VERSION_CANONICAL = 5.4
 // range is collapsed to canonical `5.4` on emit per -v5.
 const V5_LOCKFILE_VERSION_ACCEPTED = new Set(['5.0', '5.1', '5.2', '5.3', '5.4'])
 
+// The version line with its own indent. The indent stops at the line break, so a
+// run of blank lines is read once.
+const V5_LOCKFILE_VERSION_LINE_RE = /^[^\S\r\n\u2028\u2029]*lockfileVersion\s*:\s*5\.\d+\s*(?:#.*)?$/m
+
 const TOP_LEVEL_ORDER: readonly string[] = [
   'lockfileVersion',
   'overrides',
@@ -372,7 +376,7 @@ export function getPnpmV5OverridesCanonical(graph: Graph): OverrideConstraint[] 
 export function check(input: string): boolean {
   // Probe top-level `lockfileVersion: 5.<digit>` as a decimal scalar.
   // Reject quoted strings (v6/v9 use `'6.0'`/`'9.0'`).
-  return /^\s*lockfileVersion\s*:\s*5\.\d+\s*(?:#.*)?$/m.test(input)
+  return V5_LOCKFILE_VERSION_LINE_RE.test(input)
 }
 
 export function parse(input: string, options: PnpmV5ParseOptions = {}): Graph {
@@ -480,7 +484,7 @@ function parsePnpmV5EntryKey(key: string, entry: unknown): ParsedPackagesKey | u
 }
 
 function assertPnpmV5Version(normalized: string, yaml: YamlMap): void {
-  if (!/^\s*lockfileVersion\s*:\s*5\.\d+\s*(?:#.*)?$/m.test(normalized)) {
+  if (!V5_LOCKFILE_VERSION_LINE_RE.test(normalized)) {
     throw new LockfileError({
       code: 'FORMAT_MISMATCH',
       message: `pnpm-v5 adapter: lockfileVersion must be an unquoted decimal scalar (5.0…5.4); got ${JSON.stringify(yaml.lockfileVersion)}`,
@@ -1750,19 +1754,24 @@ function addEdgeTolerant(
  * name half; a segment with no `@` at all is semver build metadata belonging to
  * the version before it. Everything else starts a new peer. */
 function splitPeerTail(tail: string): PeerEntry[] | undefined {
-  const joined: string[] = []
+  const joined: string[][] = []
+  // Whether the last entry is a scope still waiting for its `name@version`.
+  let openScope = false
   for (const segment of tail.split('+')) {
     const previous = joined.at(-1)
-    if (previous !== undefined && previous.startsWith('@') && !previous.includes('@', 1)) {
-      joined[joined.length - 1] = `${previous}/${segment}`
+    if (previous !== undefined && openScope) {
+      previous.push('/', segment)
+      openScope = !segment.includes('@')
     } else if (previous !== undefined && !segment.includes('@')) {
-      joined[joined.length - 1] = `${previous}+${segment}`
+      previous.push('+', segment)
     } else {
-      joined.push(segment)
+      joined.push([segment])
+      openScope = segment.startsWith('@') && !segment.includes('@', 1)
     }
   }
   const peers: PeerEntry[] = []
-  for (const entry of joined) {
+  for (const parts of joined) {
+    const entry = parts.join('')
     const at = entry.lastIndexOf('@')
     if (at <= 0) return undefined
     peers.push({ name: entry.slice(0, at), version: entry.slice(at + 1) })

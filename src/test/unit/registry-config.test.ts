@@ -54,6 +54,25 @@ describe('registry/config — resolveRegistry', () => {
     expect(c.tokenFor('https://bun.example.com/lodash')).toBe('secret')
   })
 
+  it('reads config lines with long runs of spaces in linear time', () => {
+    const gap = ' '.repeat(100_000)
+    const start = performance.now()
+    const bun = resolve({
+      'bunfig.toml': `[install]\nx = ${gap}y\nregistry = "https://bun.example.com/"${gap}# note\n`,
+    }, { config: 'bun' })
+    const yarn = resolve({
+      '.yarnrc.yml': `a${gap}b\nnpmRegistryServer${gap}:${gap}"https://yarn.example.com/"\n`,
+    }, { config: 'yarn-berry' })
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(bun.declaredRegistryFor('lodash')).toBe('https://bun.example.com')
+    expect(yarn.declaredRegistryFor('lodash')).toBe('https://yarn.example.com')
+  })
+
+  it('ignores a .yarnrc.yml value with a stray carriage return inside it', () => {
+    const c = resolve({ '.yarnrc.yml': 'npmRegistryServer: https://a.example.com/\rx\n' }, { config: 'yarn-berry' })
+    expect(c.declaredRegistryFor('lodash')).toBeUndefined()
+  })
+
   it('gives Bun environment routing priority over bunfig.toml and .npmrc', () => {
     const c = resolve({
       'bunfig.toml': '[install]\nregistry = "https://bunfig.example.com/"\n',

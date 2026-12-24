@@ -29,6 +29,7 @@ import {
   type ArtifactLiveMeter,
   type EffectiveArtifactResourceLimits,
 } from './artifact-envelope.ts'
+import { trimTrailing } from './trim-trailing.ts'
 
 const SAFE_TIME = 456789000 // @yarnpkg/fslib SAFE_TIME (1984-06-22T21:50:00Z)
 
@@ -88,7 +89,7 @@ export async function computeBerryChecksumViaLibzip(
       const zipFs = new ZipFS(null, { level })
       const prefix = `/node_modules/${ident}`
       for (const f of parseTar(tar, limits)) {
-        const rel = f.name.replace(/\/+$/u, '').split('/').slice(1).join('/') // stripComponents:1
+        const rel = trimTrailing(f.name, '/').split('/').slice(1).join('/') // stripComponents:1
         if (rel === '') continue
         const full = `${prefix}/${rel}`
         if (f.dir) {

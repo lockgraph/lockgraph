@@ -569,4 +569,15 @@ describe('overrideSource and assertSource on a lock that cannot be read', () => 
         message: expect.stringContaining('unresolved git conflict markers'),
       }))
   })
+
+  it('scans a locator followed by a long run of spaces in linear time', () => {
+    const gap = ' '.repeat(100_000)
+    const lock = (tail: string): string =>
+      `# yarn lockfile v1\n\n\na@^1:\n  version "1.0.0"\n  resolved https://registry.yarnpkg.com/a/-/a-1.0.0.tgz${tail}\n`
+    const start = performance.now()
+    const [entry] = scanSourceEntries(lock(`${gap}# note`), 'yarn-classic')
+    scanSourceEntries(lock(`${gap}x`), 'yarn-classic')
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(entry?.locatorBase).toBe('https://registry.yarnpkg.com/a/-/a-1.0.0.tgz')
+  })
 })

@@ -111,6 +111,14 @@ describe('readYaml', () => {
 })
 
 describe('emitYaml', () => {
+  it('writes a string with a long inner run of line breaks in linear time', () => {
+    const value = { deprecated: `a${'\n'.repeat(100_000)}b` }
+    const start = performance.now()
+    const text = emitYaml(value, { topLevelOrder: [] })
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(text.startsWith('deprecated: |-\n')).toBe(true)
+  })
+
   it('emits a top-level flow map, array, empty array, boolean and quoted scalar', () => {
     const out = emitYaml(
       { fm: flowMap({ a: '1', b: '2' }), arr: ['x', 'y'], empt: [], flag: true, q: quoted('9.0') },

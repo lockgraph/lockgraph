@@ -34,6 +34,8 @@
 // This module is not a general-purpose YAML 1.2 implementation. Supported
 // syntax is bounded by the pnpm-emitted fixture corpus.
 
+import { trimTrailing } from '../recipe/trim-trailing.ts'
+
 // === TYPES ==================================================================
 
 export interface YamlMap { [k: string]: unknown }
@@ -659,13 +661,13 @@ function emitBlockMapEntry(
  * with a space, since the reader would otherwise take that space as indentation.
  */
 function blockLiteralHeader(value: string): string {
-  const trailing = /\n*$/.exec(value)![0].length
+  const trailing = value.length - trimTrailing(value, '\n').length
   const chomp = trailing === 0 ? '-' : trailing === 1 ? '' : '+'
   return `|${value.startsWith(' ') ? '2' : ''}${chomp}`
 }
 
 function blockLiteralLines(value: string, contentIndent: string): string[] {
-  const trailing = /\n*$/.exec(value)![0].length
+  const trailing = value.length - trimTrailing(value, '\n').length
   const body = trailing === 0 ? value : value.slice(0, value.length - trailing)
   const lines = body.split('\n')
   if (trailing > 1) lines.push(...Array.from({ length: trailing - 1 }, () => ''))

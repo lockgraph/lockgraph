@@ -106,6 +106,7 @@ import {
   unknownTopLevelSubjects,
   type UnknownTopLevelState,
 } from './_unknown-top-level.ts'
+import { trimTrailing } from '../recipe/trim-trailing.ts'
 
 // === CONSTANTS ==============================================================
 
@@ -530,8 +531,9 @@ function rememberSidecar(graph: Graph, sidecar: PnpmSidecar): void {
 export function checkFamily(input: string, profile: PnpmLayoutProfile): boolean {
   const shape = resolveProfile(profile)
   // The quoted version literal is the family discriminator; v5 uses a decimal.
+  // The indent stops at the line break, so a run of blank lines is read once.
   const escaped = shape.lockfileVersion.replace(/\./g, '\\.')
-  const re = new RegExp(`^\\s*lockfileVersion\\s*:\\s*['"]${escaped}['"]`, 'm')
+  const re = new RegExp(`^[^\\S\\r\\n\\u2028\\u2029]*lockfileVersion\\s*:\\s*['"]${escaped}['"]`, 'm')
   return re.test(input)
 }
 
@@ -3505,7 +3507,7 @@ export function encodeWorkspaceDirectory(directory: string): string {
   let out = directory.replace(/[<>:"\/\\|?*\u0000-\u001f]/g, '+')
   out = out.replace(/[\u0000-\u001f\u0080-\u009f]/g, '+')
   out = out.replace(/^\.+/, '+')
-  out = out.replace(/\.+$/, '')
+  out = trimTrailing(out, '.')
   out = out.replace(/\+{2,}/g, '+')
   if (out.length > 1) out = out.replace(/^\+|\+$/g, '')
   if (/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(out)) out += '+'

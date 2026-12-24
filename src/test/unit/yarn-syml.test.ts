@@ -17,6 +17,14 @@ describe('SYML — synthetic', () => {
     expect(parse('\n# comment\n   # indented comment\n\n')).toEqual({})
   })
 
+  it('handles a long run of spaces inside a line in linear time', () => {
+    const gap = ' '.repeat(100_000)
+    const start = performance.now()
+    expect(parse(`key: a${gap}b\n`)).toEqual({ key: `a${gap}b` })
+    expect(parse(`key${gap}: a${gap}\n`)).toEqual({ key: 'a' })
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
   it('top-level scalar', () => {
     expect(parse('key: value\n')).toEqual({ key: 'value' })
   })

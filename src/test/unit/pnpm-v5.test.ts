@@ -798,6 +798,12 @@ describe('optimize', () => {
 })
 
 describe('peelPeerTail', () => {
+  it('reads a long peer tail in linear time', () => {
+    const start = performance.now()
+    expect(peelPeerTail(`1.0.0_@${'a+'.repeat(200_000)}b@1`)?.version).toBe('1.0.0')
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
   it('returns undefined for an empty input and for a fully-consumed remainder', () => {
     expect(peelPeerTail('')).toBeUndefined()
     // A value that is ALL peer tail (`_react@18.0.0`) has no base version left.

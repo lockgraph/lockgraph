@@ -93,6 +93,7 @@ import {
   mergeOverrides,
   rememberManifestOverrides,
 } from '../recipe/override-carrier.ts'
+import { trimTrailing } from '../recipe/trim-trailing.ts'
 
 // === PROJECTION-AWARE STRINGIFY =============================================
 
@@ -539,7 +540,7 @@ function normalizedRegistryAuthority(value: string): string | undefined {
     // Userinfo is authentication input, never part of a canonical source URL.
     url.username = ''
     url.password = ''
-    return url.toString().replace(/\/+$/, '')
+    return trimTrailing(url.toString(), '/')
   } catch {
     return undefined
   }

@@ -30,6 +30,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { DEFAULT_NPM_REGISTRY } from '../recipe/resolution.ts'
+import { trimTrailing } from '../recipe/trim-trailing.ts'
 
 // The public npm registry — single source of truth in the F3 resolution
 // primitive (core). Re-exported under the registry adapter's public name.
@@ -149,12 +150,12 @@ const expandBunEnv = (v: string, env: Record<string, string | undefined>): strin
 
 const hostPathKey = (url: string): string => {
   const u = attempt(() => new URL(url))
-  return u ? (u.host + u.pathname).replace(/\/+$/, '') : ''
+  return u ? trimTrailing(u.host + u.pathname, '/') : ''
 }
 const normalizeRegistry = (url: string): string => {
   const u = attempt(() => new URL(url))
   if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) return ''
-  return url.replace(/\/+$/, '')
+  return trimTrailing(url, '/')
 }
 
 /** @internal Protocol + host + path-prefix membership for a registry route. */
@@ -163,7 +164,7 @@ export function isWithinRegistryRoute(rawUrl: string, rawRegistryUrl: string): b
     const url = new URL(rawUrl)
     const registry = new URL(rawRegistryUrl)
     if (url.protocol !== registry.protocol || url.host !== registry.host) return false
-    const base = registry.pathname.replace(/\/+$/, '')
+    const base = trimTrailing(registry.pathname, '/')
     return url.pathname === base || url.pathname.startsWith(`${base}/`)
   } catch {
     return false
@@ -174,7 +175,7 @@ export function isWithinRegistryRoute(rawUrl: string, rawRegistryUrl: string): b
 function applyNpmrcKey(key: string, value: string, reg: RegMap, tokens: AuthEntry[], basic: BasicParts): void {
   if (value === '') return
   const hostAuth = /^\/\/(.+?)\/?:(_authToken|_auth|username|_password)$/.exec(key)
-  if (hostAuth) { pushAuthPart(hostAuth[1]!.replace(/\/+$/, ''), hostAuth[2]!, value, tokens, basic); return }
+  if (hostAuth) { pushAuthPart(trimTrailing(hostAuth[1]!, '/'), hostAuth[2]!, value, tokens, basic); return }
   if (key === '_authToken') { tokens.push({ prefix: '', scheme: 'Bearer', value }); return }
   if (key === '_auth')      { tokens.push({ prefix: '', scheme: 'Basic',  value }); return }
   if (key === 'registry') { const n = normalizeRegistry(value); if (n !== '' && reg.default === undefined) reg.default = n; return }
@@ -244,14 +245,18 @@ function parseYarnrcYml(text: string, reg: RegMap, tokens: AuthEntry[], env: Rec
   // Yarn keys registries as `//host` (or `https://host`); strip protocol + `//`
   // so the prefix matches `hostPathKey` — else the token is silently lost (the
   // real package metadata collision).
-  const yarnPrefix = (k: string): string => k.replace(/^(https?:)?\/\//, '').replace(/\/+$/, '')
+  const yarnPrefix = (k: string): string => trimTrailing(k.replace(/^(https?:)?\/\//, ''), '/')
   for (const raw of text.split(/\r?\n/)) {
     if (raw.trim() === '' || raw.trim().startsWith('#')) continue
     const indent = raw.length - raw.trimStart().length
-    const kv = /^("?[^":]+"?)\s*:\s*(.*)$/.exec(raw.trim())
-    if (!kv) continue
-    const key = stripQuotes(kv[1]!)
-    const val = expandEnv(stripQuotes(kv[2]!), env)
+    const line = raw.trim()
+    const colon = line.indexOf(':')
+    const name = line.slice(0, Math.max(colon, 0)).trimEnd()
+    const value = line.slice(colon + 1).trimStart()
+    // A stray line break inside the value makes the line malformed.
+    if (!/^"?[^":]+"?$/.test(name) || /[\r\u2028\u2029]/.test(value)) continue
+    const key = stripQuotes(name)
+    const val = expandEnv(stripQuotes(value), env)
 
     if (indent === 0) {
       block = key === 'npmScopes' || key === 'npmRegistries' ? key : ''
@@ -298,7 +303,8 @@ function parseBunfig(text: string, reg: RegMap, tokens: AuthEntry[], env: Record
   let pending = ''
   let objectDepth = 0
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/\s+#.*$/, '').trim()
+    const comment = raw.search(/\s#/)
+    const line = (comment < 0 ? raw : raw.slice(0, comment)).trim()
     if (line === '' || line.startsWith('#')) continue
     if (pending !== '') {
       pending += ` ${line}`

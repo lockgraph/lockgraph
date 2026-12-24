@@ -60,6 +60,7 @@ import {
   stringifyForVersionOnly,
   workspaceRangeOfEdge,
 } from '../recipe/workspace.ts'
+import { trimTrailing } from '../recipe/trim-trailing.ts'
 
 // === CONSTANTS ==============================================================
 
@@ -76,8 +77,9 @@ const cmpUtf16 = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0
 // A dependency pair `<name> <value>` where each side is a quoted string OR a
 // bare whitespace-free token. Yarn 1 emits bare ranges/tags/`v`-prefixed
 // versions (`latest`, `v0.5.0`, `^1.0.0`) unquoted — the value side must accept
-// them, not only quoted strings.
-const DEP_PAIR_RE = /^("(?:\\.|[^"])*"|[^\s"]\S*) ("(?:\\.|[^"])*"|[^\s"]\S*)$/
+// them, not only quoted strings. The quoted class excludes the backslash, so an
+// escape matches one way only: otherwise an unclosed quote backtracks exponentially.
+const DEP_PAIR_RE = /^("(?:\\.|[^"\\])*"|[^\s"]\S*) ("(?:\\.|[^"\\])*"|[^\s"]\S*)$/
 
 const BARE_DEP_NAME_RE = /^[A-Za-z0-9._-]+$/
 const SCOPED_DEP_NAME_RE = /^@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
@@ -102,7 +104,7 @@ const BERRY_HEADER_RE = /^__metadata:\s*(?:\r?\n|$)/m
 // `  version "<x>"` — exactly two spaces, bare `version` key, a space, then a
 // double-quoted value, to EOL. The quoted value + absence of a `:` after the key
 // is what separates yarn-classic from every YAML/JSON sibling.
-const CLASSIC_VERSION_FIELD_RE = /^ {2}version "(?:\\.|[^"])*"\s*$/
+const CLASSIC_VERSION_FIELD_RE = /^ {2}version "(?:\\.|[^"\\])*"\s*$/
 
 // A relative LOCAL specifier `file:` / `link:` / `portal:` whose body is NOT a
 // `//`-authority URL (those are handled by `isYarnClassicResolvableUrl`). The
@@ -400,7 +402,7 @@ export function stringify(graph: Graph, options: YarnClassicStringifyOptions = {
     .join('\n') ?? ''
   const output = HEADER + (directives === '' ? '' : `${directives}\n\n`) + body
   const terminated = context.emitSidecar?.endsWithNewline === false
-    ? output.replace(/\n+$/u, '')
+    ? trimTrailing(output, '\n')
     : output
   return options.lineEnding === 'crlf' ? terminated.replace(/\n/g, '\r\n') : terminated
 }

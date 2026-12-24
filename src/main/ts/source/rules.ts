@@ -1,3 +1,5 @@
+import { trimTrailing } from '../recipe/trim-trailing.ts'
+
 export type SourceRuleKind = 'npm' | 'git' | 'url'
 
 export type SourceRuleSelectorType =
@@ -49,7 +51,7 @@ function canonicalUrlPrefix(value: string, raw: string, role: 'selector' | 'dest
   }
   const path = parsed.pathname === '/'
     ? ''
-    : parsed.pathname.replace(/\/+$/u, '')
+    : trimTrailing(parsed.pathname, '/')
   return `${parsed.protocol}//${parsed.host}${path}${parsed.search}`
 }
 
@@ -66,7 +68,7 @@ function selectorPathSegments(prefix: string): string[] {
 }
 
 function urlSpecificity(prefix: string): number {
-  const location = new URL(prefix).pathname.replace(/\/+$/u, '')
+  const location = trimTrailing(new URL(prefix).pathname, '/')
   return 300 + location.length / (location.length + 1)
 }
 
@@ -138,7 +140,7 @@ function parseGitSelector(value: string, raw: string): Readonly<{
     return invalidRule(raw, 'git selector must include owner and repository')
   }
   if (segments[1] === '*') {
-    const ownerPrefix = selector.slice(0, -1).replace(/\/+$/u, '')
+    const ownerPrefix = trimTrailing(selector.slice(0, -1), '/')
     return Object.freeze({
       selector: `${ownerPrefix}/*`,
       selectorType: 'git-owner',

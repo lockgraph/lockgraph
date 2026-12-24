@@ -570,3 +570,58 @@ describe('yarn-classic robustness — header-less detect fallback (D1/#94)', () 
     expect(detect(errlog)).toBeUndefined()
   })
 })
+
+// Small hostile inputs must not keep detect() busy. The sizes make the old patterns
+// take seconds, not forever, so a regression fails instead of hanging the worker.
+describe('detect() robustness — time grows linearly with input', () => {
+  const elapsed = (text: string): number => {
+    const start = performance.now()
+    expect(detect(text)).toBeUndefined()
+    return performance.now() - start
+  }
+
+  it.each([
+    ['short indented keys', '  a:\n'.repeat(24)],
+    ['blank indented lines', '    \n'.repeat(13)],
+    ['CRLF indented keys', '  a:\r\n'.repeat(13)],
+  ])('a yarn-berry metadata block without a version: %s', (_, body) => {
+    expect(elapsed(`__metadata:\n${body}  x: 1\n`)).toBeLessThan(1000)
+  })
+
+  it('a long run of blank lines', () => {
+    expect(elapsed('\n'.repeat(80_000) + 'x')).toBeLessThan(1000)
+  })
+
+  it('still finds a yarn-berry version after other metadata keys, and an indented pnpm version', () => {
+    expect(detect('__metadata:\n  cacheKey: 10c0\n\n  version: 8\n')).toBe('yarn-berry-v8')
+    expect(detect('__metadata:\r\n  cacheKey: 8\r\n  version: 6\r\n')).toBe('yarn-berry-v6')
+    expect(detect("\n\n  lockfileVersion: '9.0'\n")).toBe('pnpm-v9')
+    expect(detect('\uFEFFlockfileVersion: 5.4\n')).toBe('pnpm-v5')
+  })
+})
+
+// An unclosed quoted string full of escapes must fail in linear time. The size is
+// one where exponential backtracking takes seconds, not forever, so a regression
+// fails the assertion instead of hanging the worker.
+describe('yarn-classic robustness — unclosed quoted string with escapes', () => {
+  const unclosed = '"' + '\\a'.repeat(28)
+  const elapsed = (run: () => void): number => {
+    const start = performance.now()
+    run()
+    return performance.now() - start
+  }
+
+  it('rejects a malformed dependency line without backtracking', () => {
+    const lf = `# yarn lockfile v1\n\n\na@^1:\n  version "1.0.0"\n  dependencies:\n    ${unclosed} "^1.0.0"\n`
+    expect(elapsed(() => expect(() => parse('yarn-classic', lf)).toThrow(/malformed dependency line/))).toBeLessThan(1000)
+  })
+
+  it('does not detect a header-less body with an unclosed version, without backtracking', () => {
+    expect(elapsed(() => expect(detect(`a@^1:\n  version ${unclosed}\n`)).toBeUndefined())).toBeLessThan(1000)
+  })
+
+  it('still accepts escaped quotes and backslashes in a quoted dependency range', () => {
+    const lf = '# yarn lockfile v1\n\n\na@^1:\n  version "1.0.0"\n  dependencies:\n    b "x\\"y\\\\z"\n'
+    expect(() => parse('yarn-classic', lf)).not.toThrow(/malformed dependency line/)
+  })
+})

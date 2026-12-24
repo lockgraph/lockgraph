@@ -21,6 +21,7 @@
 // emit helper lives in `recipe/diagnostics.ts`.
 
 import { createHash } from 'node:crypto'
+import { trimTrailing } from './trim-trailing.ts'
 
 // === Canonical type =========================================================
 
@@ -232,7 +233,7 @@ function registryUrlOf(name: string, version: string, registry: string): string 
 
 /** Derive the conventional npm registry tarball URL from declared routing. */
 export function registryTarballUrl(name: string, version: string, registry: string): string {
-  return registryUrlOf(name, version, registry.replace(/\/+$/, ''))
+  return registryUrlOf(name, version, trimTrailing(registry, '/'))
 }
 
 function parseUrlOrFallback(raw: string): ResolutionCanonical {
