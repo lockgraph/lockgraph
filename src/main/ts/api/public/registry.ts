@@ -43,6 +43,8 @@ export interface PackumentVersion {
   readonly deprecated?: string
   readonly bin?: string | Readonly<Record<string, string>>
   readonly bundledDependencies?: readonly string[]
+  /** Full manifest only. */
+  readonly workspaces?: readonly string[]
   readonly hasInstallScript?: boolean
   readonly license?: string
   readonly type?: string

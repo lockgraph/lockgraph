@@ -182,11 +182,12 @@ this is only how npm-2 *carries* it.
   > `packages["node_modules/ganache-core"].hasShrinkwrap` installs; a clone
   > differing only by that key's deletion fails `ENOTCACHED`.
 
-  `workspaces` on an installed entry is another such key. npm copies a
-  package's own manifest field into its lock entry, as it does `license`, so a
-  registry package that declares workspaces keeps them in the lock. The
-  canonical package projection does not model it, so the exact-path record
-  carries it.
+- `workspaces` on an installed entry is the list the package's own manifest
+  declares, copied by npm as it copies `license`
+  ([which npm versions do](../pm/npm.md)). It is tarball metadata: the graph holds
+  it as `workspaces` on the package, so it survives a mutation and the lockgraph
+  format. Any value that is not a non-empty list of strings stays in the exact-path
+  record, like the keys above.
 
   > **Measured** · npm 8.19.4 and 11.21.3 · 2026-12-13 · a fresh install of a
   > packed dependency whose manifest has `"workspaces": ["vscode-extension"]`

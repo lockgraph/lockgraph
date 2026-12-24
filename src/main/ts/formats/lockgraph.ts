@@ -208,13 +208,14 @@ const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const SHA1_HEX_RE = /^[0-9a-f]{40}$/
 const FUNDING_INDEX_RE = /^\d+$/
 const ARRAY_SLOT_ROOTS: Record<string, keyof TarballPayload> = {
-  cpu: 'cpu', os: 'os', libc: 'libc', bundled: 'bundledDependencies',
+  cpu: 'cpu', os: 'os', libc: 'libc', bundled: 'bundledDependencies', workspaces: 'workspaces',
 }
 const STRING_ARRAY_SLOT_FIELDS: Array<[keyof TarballPayload, string]> = [
   ['cpu', 'cpu'],
   ['os', 'os'],
   ['libc', 'libc'],
   ['bundledDependencies', 'bundled'],
+  ['workspaces', 'workspaces'],
 ]
 
 // Canonical JSON: object keys recursively sorted (ascending UTF-16 code-unit
@@ -1546,8 +1547,8 @@ function rebuildResolution(slots: DecodedSlot[], tarballKey: TarballKey): Resolu
 // canonical resolution when it is the bare recomposable 2-key {type:'tarball',
 // url} shape (omitted, recomposed from R) all stay out. Everything else —
 // license / deprecated / cpu / os / libc /
-// bundledDependencies / engines / bin / funding, and ANY non-recomposable
-// resolution union — is flattened to dot-path `key=value` slots, NO JSON.
+// bundledDependencies / workspaces / engines / bin / funding, and ANY
+// non-recomposable resolution union — is flattened to dot-path `key=value` slots, NO JSON.
 //
 // KEY-SEGMENT ESCAPE: inside each key segment (before the first `=`) `.` → `\.`
 // and `=` → `\=` (alphabet EXACTLY {`.`,`=`}, never backslash); the whole field
@@ -1609,7 +1610,7 @@ function flattenFunding(value: unknown, path: string[], out: string[]): void {
 // Flatten the WHOLE residual TarballPayload to ordered dot-path slots. Returns
 // `[]` when the residual is empty (no F row for that tarball). Field order is
 // FIXED for byte-stability: license, deprecated, berryChecksumBareCacheKey, cpu, os, libc, bundled,
-// engines, bin, funding, resolution. An empty container ([] / {}) emits no slot.
+// workspaces, engines, bin, funding, resolution. An empty container ([] / {}) emits no slot.
 export function flattenToSlots(payload: TarballPayload, name: string, version: string): string[] {
   const out: string[] = []
   appendScalarSlots(payload, out)

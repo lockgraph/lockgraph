@@ -1462,6 +1462,17 @@ describe('flattenToSlots', () => {
 })
 
 describe('parseSlots', () => {
+  it('workspaces keeps its order through emit and parse', () => {
+    const payload = { workspaces: ['./packages/b', './packages/a', './'] } as TarballPayload
+    const slots = flattenToSlots(payload, 'p', '1.0.0')
+    expect(slots).toEqual(['workspaces.0=./packages/b', 'workspaces.1=./packages/a', 'workspaces.2=./'])
+    expect(parseSlots(slots, KEY)).toEqual(payload)
+  })
+
+  it('a gap in the workspaces indices is rejected', () => {
+    expectLockError(() => parseSlots(['workspaces.0=a', 'workspaces.2=b'], KEY), 'PARSE_FAILED', 'contiguous')
+  })
+
   it('engines slots rebuild a Record<string,string>', () => {
     expect(parseSlots(['engines.node=>=8', 'engines.npm=>=6'], KEY))
       .toEqual({ engines: { node: '>=8', npm: '>=6' } })

@@ -32,6 +32,7 @@ const manifest: PackumentVersion = {
   libc: ['glibc'],
   hasInstallScript: true,
   bundledDependencies: ['bundled'],
+  workspaces: ['packages/a'],
   peerDependencies: { peer: '^1.0.0' },
   peerDependenciesMeta: { peer: { optional: true } },
 }

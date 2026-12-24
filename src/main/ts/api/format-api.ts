@@ -1,3 +1,4 @@
+import { PACKAGE_METADATA_FIELDS } from '../registry/payload.ts'
 import type {
   Diagnostic,
   EdgeKind,
@@ -910,6 +911,7 @@ function snapshotTarballs(graph: Graph, projection: TargetProjection, nodeIds: R
       ? projection.integrities.get(key)
       : payload.integrity
     const metadataDrops = projection.metadataDrops?.get(key)
+    const peerDependencies = payload.peerDependencies && (projection.peerDependencies?.get(key) ?? payload.peerDependencies)
     const projected = {
       ...(integrity === undefined ? {} : { integrity }),
       ...(payload.berryChecksumCacheKey === undefined || (projection.berryChecksumCacheKey ?? true) === false ? {} : {
@@ -918,27 +920,11 @@ function snapshotTarballs(graph: Graph, projection: TargetProjection, nodeIds: R
       ...(payload.berryChecksumBareCacheKey === undefined || (projection.berryChecksumBareCacheKey ?? true) === false ? {} : {
         berryChecksumBareCacheKey: payload.berryChecksumBareCacheKey,
       }),
-      ...(payload.engines === undefined || metadataDrops?.has('engines') ? {} : { engines: payload.engines }),
-      ...(payload.funding === undefined || metadataDrops?.has('funding') ? {} : { funding: payload.funding }),
-      ...(payload.license === undefined || metadataDrops?.has('license') ? {} : { license: payload.license }),
-      ...(payload.bin === undefined || metadataDrops?.has('bin') ? {} : { bin: payload.bin }),
-      ...(payload.deprecated === undefined || metadataDrops?.has('deprecated') ? {} : { deprecated: payload.deprecated }),
-      ...(payload.cpu === undefined || metadataDrops?.has('cpu') ? {} : { cpu: payload.cpu }),
-      ...(payload.os === undefined || metadataDrops?.has('os') ? {} : { os: payload.os }),
-      ...(payload.libc === undefined || metadataDrops?.has('libc') ? {} : { libc: payload.libc }),
-      ...(payload.hasInstallScript === undefined || metadataDrops?.has('hasInstallScript') ? {} : {
-        hasInstallScript: payload.hasInstallScript,
-      }),
-      ...(payload.bundledDependencies === undefined || metadataDrops?.has('bundledDependencies') ? {} : {
-        bundledDependencies: payload.bundledDependencies,
-      }),
+      ...Object.fromEntries(PACKAGE_METADATA_FIELDS
+        .filter(field => payload[field] !== undefined && !metadataDrops?.has(field))
+        .map(field => [field, payload[field]])),
       ...(resolution === undefined ? {} : { resolution }),
-      ...(payload.peerDependencies === undefined || metadataDrops?.has('peerDependencies') ? {} : {
-        peerDependencies: projection.peerDependencies?.get(key) ?? payload.peerDependencies,
-      }),
-      ...(payload.peerDependenciesMeta === undefined || metadataDrops?.has('peerDependenciesMeta') ? {} : {
-        peerDependenciesMeta: payload.peerDependenciesMeta,
-      }),
+      ...(peerDependencies === undefined || metadataDrops?.has('peerDependencies') ? {} : { peerDependencies }),
     }
     // A payload whose only content was a target-dropped structural-expected metadata
     // field (a completed node carrying only `engines`) projects to `{}`; the target

@@ -648,6 +648,7 @@ function assertPackageManifest(value: unknown, label: string): asserts value is 
     'deprecated',
     'bin',
     'bundledDependencies',
+    'workspaces',
     'hasInstallScript',
     'license',
     'type',
@@ -670,7 +671,7 @@ function assertPackageManifest(value: unknown, label: string): asserts value is 
   if (value.peerDependenciesMeta !== undefined) {
     assertPeerMetaRecord(value.peerDependenciesMeta, `${label}.peerDependenciesMeta`)
   }
-  for (const key of ['os', 'cpu', 'libc', 'bundledDependencies'] as const) {
+  for (const key of ['os', 'cpu', 'libc', 'bundledDependencies', 'workspaces'] as const) {
     if (value[key] !== undefined) assertStringArray(value[key], `${label}.${key}`)
   }
   for (const key of ['tarball', 'deprecated', 'license', 'type', 'main'] as const) {

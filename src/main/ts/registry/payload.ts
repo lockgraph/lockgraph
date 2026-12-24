@@ -20,9 +20,15 @@ export const PACKAGE_METADATA_FIELDS = Object.freeze([
   'libc',
   'hasInstallScript',
   'bundledDependencies',
+  'workspaces',
   'peerDependencies',
   'peerDependenciesMeta',
 ] as const)
+
+/** A non-empty list of strings, the one shape the graph holds for `workspaces`. */
+export function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string')
+}
 
 export type PackageMetadataPayload = Pick<TarballPayload, PackageMetadataField>
 
@@ -186,6 +192,7 @@ export function payloadOfPackumentVersion(pv: PackumentVersion): TarballPayload 
     bundledDependencies:  pv.bundledDependencies === undefined
       ? undefined
       : [...pv.bundledDependencies],
+    workspaces:           pv.workspaces === undefined ? undefined : [...pv.workspaces],
     deprecated:           pv.deprecated,
     hasInstallScript:     pv.hasInstallScript,
     peerDependencies:     pv.peerDependencies,

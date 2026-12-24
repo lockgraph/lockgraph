@@ -68,6 +68,7 @@ describe('package metadata emitters', () => {
       os: ['linux'],
       libc: ['glibc'],
       hasInstallScript: true,
+      workspaces: ['packages/b', 'packages/a'],
       peerDependencies: { peer: '^1.0.0' },
       peerDependenciesMeta: { peer: { optional: true } },
     }
@@ -177,6 +178,7 @@ describe('package metadata emitters', () => {
       os: ['linux'],
       libc: ['glibc'],
       hasInstallScript: true,
+      workspaces: ['packages/b', 'packages/a'],
       bundledDependencies: ['bundled'],
       peerDependencies: { peer: '^1.0.0' },
       peerDependenciesMeta: { peer: { optional: true } },

@@ -550,6 +550,41 @@ describe('strict projection gate', () => {
     expect(output).toContain('{ "os": "linux", "cpu": "x64", "bin": { "lodash": "cli.js" } }')
   })
 
+  describe('the `workspaces` list of an installed npm package', () => {
+    const lockWith = (workspaces: unknown): string => JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root', version: '1.0.0', dependencies: { emmet: '^2.4.7' } },
+        'node_modules/emmet': {
+          version: '2.4.7',
+          resolved: 'https://registry.npmjs.org/emmet/-/emmet-2.4.7.tgz',
+          integrity: `sha512-${'A'.repeat(86)}==`,
+          workspaces,
+        },
+      },
+    }, null, 2) + '\n'
+
+    it('survives strict lockgraph output and the way back', () => {
+      const lock = lockWith(['./packages/scanner', './packages/abbreviation', './'])
+      const snapshot = stringify('lockgraph', parse('npm-3', lock))
+      expect(snapshot).toContain('workspaces.0=./packages/scanner\tworkspaces.1=./packages/abbreviation\tworkspaces.2=./')
+      expect(stringify('npm-3', parse('lockgraph', snapshot))).toBe(lock)
+    })
+
+    it.each([
+      ['object', { packages: ['packages/*'] }],
+      ['empty', []],
+    ])('is kept by npm and named as lost by lockgraph in its %s form', (_form, workspaces) => {
+      const graph = parse('npm-3', lockWith(workspaces))
+      expect(stringify('npm-3', graph)).toBe(lockWith(workspaces))
+      expect(caught('lockgraph', graph).losses?.map(loss => loss.feature))
+        .toContain('package-entry:node_modules/emmet:workspaces')
+    })
+  })
+
   it('refuses a peer that a mutation adds and the bun lock does not install', () => {
     const control = parse('bun-text', fixture('bun-text.lock'))
     const error = caught('bun-text', addMetadataToNativeControl('bun-text', control, {

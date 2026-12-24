@@ -51,6 +51,7 @@ import { locateAuthoritativeRootNode, npmTopLevelRootName, recordRootManifestIde
 import { LockfileError } from '../api/errors.ts'
 import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
 import { parseSri, emitSriForRegistry, isEmptyIntegrity, sriRoundTrips, unparseableSriMembers } from '../recipe/integrity.ts'
+import { isStringList } from '../registry/payload.ts'
 import {
   emitDropped as patchEmitDropped,
   emitWorkspaceResolved,
@@ -1213,6 +1214,7 @@ function captureCanonicalPackageEntries(
     const carriesUnprojectableKey = Object.entries(entry.nativeEntry)
       .some(([key, value]) => !NODE_MODULES_ENTRY_KEYS.has(key)
         || (RECORD_SHAPED_PAYLOAD_KEYS.has(key) && Array.isArray(value))
+        || (key === 'workspaces' && !isStringList(value))
         || (key === 'integrity' && typeof value === 'string' && !sriRoundTrips(value)))
     if (!differingNodeIds.has(entry.nodeId) && !isManifestPlacement && !carriesUnprojectableKey) {
       entries.delete(path)
@@ -1266,6 +1268,7 @@ function hasTarballPayload(entry: NpmEntry): boolean {
     || entry.peerDependenciesMeta !== undefined
     || entry.hasInstallScript !== undefined
     || Array.isArray(entry.bundleDependencies)
+    || isStringList(entry.workspaces)
     || entry.resolved !== undefined
 }
 
@@ -1325,6 +1328,9 @@ function tarballPayloadOf(
   if (Array.isArray(entry.bundleDependencies)) {
     payload.bundledDependencies = entry.bundleDependencies.slice()
   }
+  // Any other shape stays in the exact-path native record (see the retention in
+  // captureCanonicalPackageEntries).
+  if (isStringList(entry.workspaces)) payload.workspaces = [...entry.workspaces]
   // canonical resolution from npm `resolved` URL.
   if (typeof entry.resolved === 'string' && !entry.link) {
     const canonical = parseResolutionRecipe(entry.resolved, { sourceKind: 'npm-resolved' })
@@ -1930,6 +1936,7 @@ export const NODE_MODULES_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'os',
   'libc',
   'hasInstallScript',
+  'workspaces',
   'link',
 ])
 
@@ -2000,6 +2007,7 @@ function buildNodeModulesEntry(
   if (tarball?.libc !== undefined) body.libc = tarball.libc
   if (tarball?.peerDependenciesMeta !== undefined) body.peerDependenciesMeta = tarball.peerDependenciesMeta
   if (tarball?.hasInstallScript !== undefined) body.hasInstallScript = tarball.hasInstallScript
+  if (tarball?.workspaces !== undefined) body.workspaces = tarball.workspaces
   config.hooks?.enrichPackageEntry?.({
     graph,
     node,

@@ -773,7 +773,14 @@ integrity-origin rules are recorded in both versioned format specs and
   root's.** It is one of the manifest keys `Shrinkwrap.metaFromNode` copies for
   any node (with `license`, `engines`, `bin` and others), so a registry package
   that declares workspaces keeps them in its `node_modules/<name>` entry. npm
-  ignores the field there.
+  ignores the field there. For a registry package this needs the full packument:
+  npm 10 and later read it, npm 7 to 9 read the abbreviated one, which has no
+  `workspaces`.
+
+  > **Measured** · npm 7.24.2, 8.19.4, 9.9.4, 10.9.11, 11.21.3 and 12.2.3 · 2026-12-24 ·
+  > `emmet@2.4.7` from the registry, a full install and `--package-lock-only`: 10, 11
+  > and 12 write the field, 7, 8 and 9 do not. The registry's full document has it on
+  > 12 of 67 versions, the abbreviated one on none.
 
   > **Measured** · npm 8.19.4 and 11.21.3 · 2026-12-13 · a packed dependency
   > with `"workspaces": ["vscode-extension"]` gets the field in its entry. With

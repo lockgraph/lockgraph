@@ -1,9 +1,10 @@
-import type { Edge, EdgeAttrs, Graph, TarballPayload } from '../graph.ts'
+import type { Edge, EdgeAttrs, Graph, PackageMetadataField, TarballPayload } from '../graph.ts'
 import { pnpmCatalogFeatureOf } from '../formats/_pnpm-flat-core.ts'
 import {
   rawConditionsScalarOfNode,
   yarnBerryConditionsFeatureOf,
 } from '../formats/_yarn-berry-core.ts'
+import { PACKAGE_METADATA_FIELDS } from '../registry/payload.ts'
 
 export const GRAPH_FEATURES = [
   'edge:dep',
@@ -33,10 +34,26 @@ export const GRAPH_FEATURES = [
   'metadata:platform',
   'metadata:install-script',
   'metadata:bundled-dependencies',
+  'metadata:workspaces',
   'metadata:peer-declarations',
 ] as const
 
 export type GraphFeature = typeof GRAPH_FEATURES[number]
+
+export type MetadataGraphFeature = Extract<GraphFeature, `metadata:${string}`>
+
+export const METADATA_FEATURE_FIELDS: Readonly<Record<MetadataGraphFeature, readonly PackageMetadataField[]>> = Object.freeze({
+  'metadata:engines': ['engines'],
+  'metadata:funding': ['funding'],
+  'metadata:license': ['license'],
+  'metadata:bin': ['bin'],
+  'metadata:deprecated': ['deprecated'],
+  'metadata:platform': ['cpu', 'os', 'libc'],
+  'metadata:install-script': ['hasInstallScript'],
+  'metadata:bundled-dependencies': ['bundledDependencies'],
+  'metadata:workspaces': ['workspaces'],
+  'metadata:peer-declarations': ['peerDependencies', 'peerDependenciesMeta'],
+})
 
 export type UnmodeledGraphFactReason =
   | 'unknown-key'
@@ -90,22 +107,11 @@ const EDGE_ATTR_KEYS = new Set([
 
 const WORKSPACE_RANGE_KEYS = new Set(['specifier', 'resolvedVersion'])
 
-const TARBALL_PAYLOAD_KEYS = new Set([
+const TARBALL_PAYLOAD_KEYS = new Set<string>([
+  ...PACKAGE_METADATA_FIELDS,
   'integrity',
   'berryChecksumCacheKey',
   'berryChecksumBareCacheKey',
-  'engines',
-  'funding',
-  'license',
-  'bin',
-  'deprecated',
-  'cpu',
-  'os',
-  'libc',
-  'hasInstallScript',
-  'bundledDependencies',
-  'peerDependencies',
-  'peerDependenciesMeta',
   'resolution',
   'nativeResolution',
 ])
@@ -299,24 +305,15 @@ function inspectTarballPayload(key: string, payload: TarballPayload, state: Dete
   inspectOptionalStringArray(payload.os, subject, 'tarball.os', state)
   inspectOptionalStringArray(payload.libc, subject, 'tarball.libc', state)
   inspectOptionalStringArray(payload.bundledDependencies, subject, 'tarball.bundledDependencies', state)
+  inspectOptionalStringArray(payload.workspaces, subject, 'tarball.workspaces', state)
   inspectOptionalStringRecord(payload.peerDependencies, subject, 'tarball.peerDependencies', state)
   inspectPeerDependenciesMeta(payload.peerDependenciesMeta, subject, state)
 
   if (payload.integrity !== undefined) inspectIntegrity(payload.integrity, subject, state)
   if (payload.resolution !== undefined) inspectResolution(payload.resolution, subject, state)
 
-  if (payload.engines !== undefined) state.features.add('metadata:engines')
-  if (payload.funding !== undefined) state.features.add('metadata:funding')
-  if (payload.license !== undefined) state.features.add('metadata:license')
-  if (payload.bin !== undefined) state.features.add('metadata:bin')
-  if (payload.deprecated !== undefined) state.features.add('metadata:deprecated')
-  if (payload.cpu !== undefined || payload.os !== undefined || payload.libc !== undefined) {
-    state.features.add('metadata:platform')
-  }
-  if (payload.hasInstallScript !== undefined) state.features.add('metadata:install-script')
-  if (payload.bundledDependencies !== undefined) state.features.add('metadata:bundled-dependencies')
-  if (payload.peerDependencies !== undefined || payload.peerDependenciesMeta !== undefined) {
-    state.features.add('metadata:peer-declarations')
+  for (const [feature, fields] of Object.entries(METADATA_FEATURE_FIELDS)) {
+    if (fields.some(field => payload[field] !== undefined)) state.features.add(feature as MetadataGraphFeature)
   }
 }
 

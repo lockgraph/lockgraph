@@ -98,20 +98,7 @@ const npm3 = capabilities({
   peerRepresentation: 'declared',
   overridesConfigLocation: 'manifest',
   overridesGrammar: 'npm-nested',
-  metadataFields: metadata(
-    'engines',
-    'funding',
-    'license',
-    'bin',
-    'deprecated',
-    'cpu',
-    'os',
-    'libc',
-    'hasInstallScript',
-    'bundledDependencies',
-    'peerDependencies',
-    'peerDependenciesMeta',
-  ),
+  metadataFields: metadata(...PACKAGE_METADATA_FIELDS),
 })
 
 const npm4 = capabilities({

@@ -105,7 +105,9 @@ This format has no package-manager writers or readers — it is produced and
 consumed only by this library. There is no "install from a `lockgraph` file"
 story; it is an interchange / snapshot / diff substrate, not an installable
 lockfile. As a preview with no external consumers, it makes **no** forward- or
-backward-compatibility promise yet; `@lockgraph 1` is a magic discriminant for
+backward-compatibility promise yet. In particular, a reader rejects an `F` slot root
+it does not know (`PARSE_FAILED`), so a file with a newer slot needs a reader that
+has it. `@lockgraph 1` is a magic discriminant for
 detection (see [§ Detection](#detection)), not a stability contract.
 
 ## File
@@ -347,7 +349,7 @@ TarballKey discriminators (`+patch=` / `+src=`) folded into the node's identity.
 | `patch=<token>` | the node is yarn-patched | the `+patch=` fingerprint ([§2 of `_common.md`](./_common.md#2-patch-slot--tarballkey-sentinel)). Stored **explicitly** — the format does **not** look through a patch to its base; it stores the base node **and** the patch node as two distinct rows. |
 | `src=<16-hex>` | `Node.source` is set | the `+src=` source discriminator (the 16-hex digest that distinguishes non-registry siblings sharing `name@version`). Stored **verbatim**, **NOT re-derived**: present exactly when `Node.source` is set, absent otherwise. Like `patch=`, it is folded into the re-derived NodeId. See [§ The `+src=` slot is stored, not re-derived](#the-src-slot-is-stored-not-re-derived). |
 | `peer=<ctx>` | the node is peer-virtualised | the `peerContext` (the NodeId-list block, [§4.2 of `_common.md`](./_common.md#4-reserved-vocabulary)), e.g. `peer=(react@17.0.2)`. Drives the re-derivation of this instance's NodeId. |
-| `placeholder=version` | the **root** row's `0.0.0` stands for a version its source lock never recorded | A yarn-berry root workspace is written `version: 0.0.0-use.local` whatever its manifest says; the graph keys it by the neutral `0.0.0`, which by itself reads as a real manifest version 0.0.0. The slot keeps the two apart, so a target that writes the project version (npm's `packages[""].version`) still omits it after a lockgraph round trip. Only `version` is a valid value (a nameless root is already spelled `.`), and only a root row (`ws=` with an empty path) may carry it; anything else is `PARSE_FAILED`. Not part of identity. A reader that predates the slot ignores it and loses only this fact. |
+| `placeholder=version` | the **root** row's `0.0.0` stands for a version its source lock never recorded | A yarn-berry root workspace is written `version: 0.0.0-use.local` whatever its manifest says, and an npm-2/3 lock of a versionless root has no `version` at all; the graph keys both by the neutral `0.0.0`, which by itself reads as a real manifest version 0.0.0. The slot keeps the two apart, so a target that writes the project version (npm's `packages[""].version`) still omits it after a lockgraph round trip. Only `version` is a valid value (a nameless root is already spelled `.`), and only a root row (`ws=` with an empty path) may carry it; anything else is `PARSE_FAILED`. Not part of identity. A reader that predates the slot ignores it and loses only this fact. |
 
 > **Why `integrity` stays on the node, not in `F`.** The N row is the identity
 > row, and `integrity` is deliberately kept here rather than moved to the
@@ -946,7 +948,7 @@ ends the dotpath.
 Slots for **one** field are emitted **contiguously** and in a **deterministic
 order**: object keys in `cmpStr` order, array indices ascending. Across fields, a
 **fixed field order**:
-`license`, `deprecated`, `cpu`, `os`, `libc`, `bundled`, `engines`,
+`license`, `deprecated`, `cpu`, `os`, `libc`, `bundled`, `workspaces`, `engines`,
 `hasInstallScript`, `peerDependenciesMeta`, `bin`, `funding`, `resolution`,
 `nativeResolution`. `hasInstallScript` is a bare boolean slot
 (`hasInstallScript=true`); `peerDependenciesMeta` flattens to
@@ -961,7 +963,7 @@ root**: `berryChecksumCacheKey` rides the N-row integrity column's `berry-zip`
 z-member (`z<cacheKey>/…`), not the `F` section.
 
 **Array indices MUST be contiguous from 0 (parse rule).** For any array-valued
-field (`cpu` / `os` / `libc` / `bundled`, and the array form of `funding`), the
+field (`cpu` / `os` / `libc` / `bundled` / `workspaces`, and the array form of `funding`), the
 numeric index segments MUST be **contiguous, ascending from `0`**. **Emit** always
 produces them so. On **parse** a gap is a hard error: a slot set with `cpu.0` and
 `cpu.2` but **no** `cpu.1` is `PARSE_FAILED` (a parser must not silently
@@ -987,6 +989,7 @@ tag**; the only carve-out is **empty containers** (see [§ Empty containers](#em
 | `deprecated` | `string` | scalar leaf → string (kept **point-in-time** — see below) |
 | `berryChecksumBareCacheKey` | `string` | scalar leaf → string: the `__metadata.cacheKey` a **bare** Berry checksum was written under. A prefixed checksum carries its generation on the integrity column's z-member instead (`z10c0/sha512-…`), because the prefix is part of its spelling ([`_common.md` §1.7](./_common.md#17-__metadatacachekey-threading)) |
 | `cpu` / `os` / `libc` / `bundled` (`bundledDependencies`) | `string[]` | numeric segments → an array of string leaves, index-ordered |
+| `workspaces` | `string[]` | as above. The list a **published package's own manifest** declares, which npm 10 and later copy into its lock entry. It is unrelated to this project's workspaces (the `ws=` slot). Only a non-empty list of strings is held; npm's object form stays in the npm adapter and is reported as lost |
 | `engines` | `Record<string,string>` | one segment under the root → a map of string leaves |
 | `bin` | `string \| Record<string,string>` | **zero** further segments (`bin=<v>`) → the string form; **one** further segment per entry (`bin.<k>=<v>`) → the map form — the depth **is** the discriminator (see below) |
 | `funding` | `unknown` | structure-only (no schema): numeric segment → array index, non-numeric → object key, every leaf a string (see [§ `funding` — the one unschema'd field](#funding--the-one-unschemad-field)) |
@@ -1006,7 +1009,7 @@ Re-typing is structural, but it cannot distinguish an **absent** field from an
 slot to mark its presence or its kind. This applies **uniformly** to *every*
 container field, not just `funding`:
 
-- an empty `cpu` / `os` / `libc` / `bundled` (`[]`) emits no `cpu.*` / … slot;
+- an empty `cpu` / `os` / `libc` / `bundled` / `workspaces` (`[]`) emits no `cpu.*` / … slot;
 - an empty `engines` / `bin`-map (`{}`) emits no `engines.*` / `bin.*` slot;
 - an empty array/object `funding` (`[]` / `{}`) emits no `funding.*` slot.
 
@@ -1159,7 +1162,7 @@ fidelity degrades. Concretely:
   `g.diff(parse(graph_section_only))` is **empty on all axes** even though the
   per-tarball `nativeResolution` rode `F`.
 - What is lost is only the **residual `TarballPayload` facets** — `license`,
-  `engines`, `bin`, `cpu`/`os`/`libc`, `bundled`, `deprecated`, `funding`, the
+  `engines`, `bin`, `cpu`/`os`/`libc`, `bundled`, `workspaces`, `deprecated`, `funding`, the
   per-tarball verbatim `nativeResolution` sidecar (the canonical-URL shape's
   `#<sha1>` rode the N-row `u`-member and so **survives**; a canonical berry
   native the adapter recomposes also survives), and any non-canonical
@@ -1206,13 +1209,14 @@ reproduce** comes back losslessly:
 | `os` | ✅ | packument |
 | `libc` | ✅ | packument |
 | `bundled` (`bundledDependencies`) | ✅ | packument |
+| `workspaces` | ✅ | full packument (the abbreviated one omits it) |
 | `funding` | ❌ | **source-intrinsic** — not reliably in the packument; lost on cut |
 | `deprecated` | ❌ | **point-in-time** — see below |
 | `berryChecksumBareCacheKey` | ❌ | **source-intrinsic** — the cache generation of the lock that was read; on cut a bare checksum re-emits under the prefix era's default and the lock-level `cacheKey` is lost |
 | non-canonical `resolution` union (`hostingProvider`-bearing tarball, git/directory/unknown — carried whole) | ❌ | **source-intrinsic** — describes *where this lock fetched from*, not a packument fact |
 
 So: cut → rebuild-from-registry recovers **only** the packument-derivable tier
-(`engines` / `license` / `bin` / `cpu` / `os` / `libc` / `bundled`); the
+(`engines` / `license` / `bin` / `cpu` / `os` / `libc` / `bundled` / `workspaces`); the
 source-intrinsic facets (`funding`, `deprecated`, the non-canonical `resolution`
 union) are **lost on cut** because they are not a function of `name@version` in
 any registry.
@@ -1226,11 +1230,11 @@ any registry.
 > instant. Keeping it in `F` (and losing it on cut) is the honest behavior.
 
 This two-tier model is purely about **recoverability**, not encoding: every `F`
-facet — `engines` / `license` / `bin` / `cpu` / `os` / `libc` / `bundled` **and**
+facet — `engines` / `license` / `bin` / `cpu` / `os` / `libc` / `bundled` / `workspaces` **and**
 `funding` / `deprecated` / the non-canonical `resolution` union — is encoded the
 **same** way (dot-path slots, no JSON). The tier-1/tier-2 split is only about which
 facets a registry re-fetch can reproduce: the **packument-derivable** facets
-(`engines` / `license` / `bin` / `cpu`/`os`/`libc`/`bundled`) come back on rebuild,
+(`engines` / `license` / `bin` / `cpu`/`os`/`libc`/`bundled`/`workspaces`) come back on rebuild,
 while the **source-intrinsic** facets (`funding` / `deprecated` / the
 non-canonical `resolution` union) are lost on cut because they are not a function
 of `name@version` in any registry.
@@ -1481,7 +1485,7 @@ payloads, and a byte-stable body re-serialize) — now **without any checksum**:
 - **Workspaces** — `workspacePath` via the N-row `ws=`, **including the
   empty-path root pinned at node 0**.
 - **Full `TarballPayload` residual** — `license`, `deprecated`, `engines`, `bin`,
-  `cpu` / `os` / `libc`, `bundledDependencies` (the `bundled` slot root),
+  `cpu` / `os` / `libc`, `bundledDependencies` (the `bundled` slot root), `workspaces`,
   `funding`, the verbatim `nativeResolution`, and any
   non-canonical `resolution` union — all flattened to **dot-path slots** in the
   **severable `F` section** (no JSON), keyed by `TarballKey`, shared across
