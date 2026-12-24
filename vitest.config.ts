@@ -1,9 +1,11 @@
 import { defineConfig } from 'vitest/config'
+import LongestFirstSequencer from './vitest.sequencer.ts'
 
 export default defineConfig({
   test: {
     include: ['src/test/**/*.test.ts'],
     exclude: ['node_modules/**'],
+    sequence: { sequencer: LongestFirstSequencer },
     // Real-world interop tests parse a whole fixture corpus inside a single case
     // — 173 published locks across the explicit census, some very large. The 5s
     // vitest default is too tight on slow CI runners (surfaced on Node 26), so

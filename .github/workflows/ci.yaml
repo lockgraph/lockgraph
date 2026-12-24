@@ -13,9 +13,9 @@ permissions: {}
 
 jobs:
   build:
-    name: Build & test (Node 26)
+    name: Build & types (Node 26)
     runs-on: ubuntu-latest
-    timeout-minutes: 35   # backstop — a hung job can't burn more than this
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,21 +37,10 @@ jobs:
 
       - run: npm run test:size
 
-      # One instrumented run = the test gate + coverage (unit + integration +
-      # infra). The split `test:unit` / `test:integration` scripts stay for fast
-      # local iteration; CI runs them together under coverage. timeout caps a hang.
-      #
-      # The budget tracks suite size: ~6300 cases across unit + interop + infra,
-      # and v8 instrumentation roughly doubles the uninstrumented wall time.
-      # Raise it when the suite grows rather than trimming coverage to fit.
-      - name: Tests + coverage
-        timeout-minutes: 25
-        run: npm run test:coverage
-
       # This phase runs untrusted deps + code (npm ci, the full suite), so it holds
-      # NO secrets. It only *generates* the bundle and the coverage report and
-      # caches them as artifacts; publishing them (npm + Qlty) happens downstream
-      # in `release` — the only phase with secret access.
+      # NO secrets. It only *generates* the bundle (here) and the coverage report (in
+      # `coverage`) and caches them as artifacts; publishing them (npm + Qlty) happens
+      # downstream in `release` — the only phase with secret access.
       - uses: actions/upload-artifact@v7
         with:
           name: build
@@ -60,12 +49,75 @@ jobs:
             package.json
           retention-days: 1
 
+  # The whole suite (unit + interop + infra) under coverage, split over parallel
+  # runners. Every test file runs in exactly one shard; vitest.sequencer.ts balances
+  # them by duration. No shard needs `dist`, so they start with `build`, not after it.
+  test:
+    name: Tests + coverage (${{ matrix.shard }}/3, Node 26)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15   # backstop — a hung job can't burn more than this
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]   # keep the count in step with the `/3` in this job
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: 'npm'
+
+      - run: npm ci
+
+      # The split `test:unit` / `test:integration` scripts stay for fast local
+      # iteration. The budget tracks suite size: raise it (or add a shard) when the
+      # suite grows rather than trimming coverage to fit.
+      - name: Tests + coverage
+        timeout-minutes: 12
+        run: npm run test:coverage:shard -- --shard=${{ matrix.shard }}/3 --outputFile.blob=target/blob/${{ matrix.shard }}.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: blob-${{ matrix.shard }}
+          path: target/blob
+          if-no-files-found: error
+          retention-days: 1
+
+  # Joins the shards into the one report a single run would produce.
+  coverage:
+    name: Coverage report
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: 'npm'
+
+      - run: npm ci
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: blob-*
+          path: target/blob
+          merge-multiple: true
+
+      - run: npm run test:coverage:merge
+
       - name: Cache coverage report for downstream publish
-        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: target/coverage
+          if-no-files-found: error
           retention-days: 7
 
   frozen-pnpm-6:
@@ -80,6 +132,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 18
+          package-manager-cache: false   # the second setup-node caches npm
 
       - name: Preserve Node 18 for the pnpm 6 subprocess
         run: echo "LOCKGRAPH_PNPM6_NODE=$(command -v node)" >> "$GITHUB_ENV"
@@ -112,6 +165,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 18
+          package-manager-cache: false   # the second setup-node caches npm
 
       # The grouped jobs themselves run Vitest on Node 22. Only the pnpm 6
       # subprocess keeps its calibrated Node 18 binary, on both shells/OSes.
@@ -127,34 +181,18 @@ jobs:
         timeout-minutes: 5
         run: npm ci
 
-      - name: pnpm 6.35.1 / pnpm-v5 positive + stale negative
-        timeout-minutes: 3
+      # One process for all five managers: the cases every manager shares (Deno and
+      # lockgraph conversions) run once, then each manager runs its own positive and
+      # stale-negative case.
+      #   pm-pnpm-6         pnpm 6.35.1 / pnpm-v5
+      #   pm-pnpm-12        pnpm 12.30.1 / pnpm-v9
+      #   bun               Bun 1.3.14 / bun-text
+      #   pm-yarn-berry-v5  Yarn 3.1.1 / yarn-berry-v5
+      #   pm-yarn-berry-v9  Yarn 4.14.1 / yarn-berry-v9
+      - name: Frozen bookends, positive + stale negative
+        timeout-minutes: 10
         env:
-          LOCKGRAPH_FROZEN_ORACLE_ADAPTERS: pm-pnpm-6
-        run: npm run test:frozen:bookend
-
-      - name: pnpm 12.30.1 / pnpm-v9 positive + stale negative
-        timeout-minutes: 3
-        env:
-          LOCKGRAPH_FROZEN_ORACLE_ADAPTERS: pm-pnpm-12
-        run: npm run test:frozen:bookend
-
-      - name: Bun 1.3.14 / bun-text positive + stale negative
-        timeout-minutes: 3
-        env:
-          LOCKGRAPH_FROZEN_ORACLE_ADAPTERS: bun
-        run: npm run test:frozen:bookend
-
-      - name: Yarn 3.1.1 / yarn-berry-v5 positive + stale negative
-        timeout-minutes: 3
-        env:
-          LOCKGRAPH_FROZEN_ORACLE_ADAPTERS: pm-yarn-berry-v5
-        run: npm run test:frozen:bookend
-
-      - name: Yarn 4.14.1 / yarn-berry-v9 positive + stale negative
-        timeout-minutes: 3
-        env:
-          LOCKGRAPH_FROZEN_ORACLE_ADAPTERS: pm-yarn-berry-v9
+          LOCKGRAPH_FROZEN_ORACLE_ADAPTERS: pm-pnpm-6,pm-pnpm-12,bun,pm-yarn-berry-v5,pm-yarn-berry-v9
         run: npm run test:frozen:bookend
 
   smoke:
@@ -193,7 +231,7 @@ jobs:
 
   release:
     name: Release ${{ github.ref }}
-    needs: smoke
+    needs: [smoke, coverage]
     # zx-semrel pre-wired (OIDC scheme + permissions) but kept inactive until the
     # publish gate opens. Flip to the live condition when 0.1.0 ships:
     # if: false

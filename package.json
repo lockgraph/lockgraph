@@ -31,6 +31,8 @@
     "test:frozen:bookend": "vitest run src/test/infra/frozen-conversion-oracle.test.ts",
     "test:frozen:pnpm-6": "LOCKGRAPH_FROZEN_ORACLE_ADAPTERS=pm-pnpm-6 vitest run src/test/infra/frozen-conversion-oracle.test.ts",
     "test:coverage": "VITEST_COVERAGE_LANE=1 vitest run --coverage",
+    "test:coverage:shard": "npm run test:coverage -- --reporter=default --reporter=github-actions --reporter=blob",
+    "test:coverage:merge": "vitest run --merge-reports=target/blob --coverage",
     "test:watch": "vitest",
     "test:smoke": "node src/test/e2e/smoke.mjs",
     "test:size": "size-limit",
