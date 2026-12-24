@@ -148,7 +148,7 @@ export function completenessOf(graph: Graph, context: CompletenessContext = {}):
   if (state.source?.format === 'pnpm-v5' && state.observedPolicyCarrier?.present === true) {
     profile.resolutionPolicy = higher(profile.resolutionPolicy, 'normalized', policyRank)
   }
-  if (state.source?.format === 'pnpm-v9' && scopeDelta === undefined
+  if ((state.source?.format === 'pnpm-v9' || state.source?.format === 'pnpm-v13') && scopeDelta === undefined
     && ![...graph.nodes()].some(node => node.peerContext.some(containsOpaquePeerToken))
     && !graph.diagnostics().some(diagnostic => diagnostic.severity === 'error'
       || graphGapPattern.test(diagnostic.code))) {
@@ -624,6 +624,7 @@ function pnpmGenerationCompatible(format: string, version: string): boolean {
   if (format === 'pnpm-v5') return major >= 3 && major <= 7
   if (format === 'pnpm-v6') return major === 8
   if (format === 'pnpm-v9') return major >= 9
+  if (format === 'pnpm-v13') return major >= 12
   return false
 }
 

@@ -17,7 +17,7 @@ describe('fixture generator selection', () => {
   it('accepts exact case names and case globs', () => {
     const result = plan(['--cases', 'simple', 'peers-*'])
 
-    expect(result.expected).toBe(39)
+    expect(result.expected).toBe(42)
     expect(new Set(result.cells.map(cell => cell.case))).toEqual(new Set([
       'peers-basic',
       'peers-multi',
@@ -28,7 +28,7 @@ describe('fixture generator selection', () => {
   it('accepts an explicit adapter list across applicable cases', () => {
     const result = plan(['--adapters', 'pnpm-v9,yarn-berry-v9'])
 
-    expect(result.expected).toBe(15)
+    expect(result.expected).toBe(16)
     expect(result.cells.every(cell => ['pnpm-v9', 'yarn-berry-v9'].includes(cell.adapter))).toBe(true)
     expect(result.cells).toContainEqual({ case: 'patch-yarn', adapter: 'yarn-berry-v9' })
     expect(result.cells).not.toContainEqual({ case: 'patch-yarn', adapter: 'pnpm-v9' })

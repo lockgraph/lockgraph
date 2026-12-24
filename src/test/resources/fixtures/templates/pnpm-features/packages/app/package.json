@@ -1,0 +1,14 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "react": "18.3.1",
+    "swr": "2.2.4",
+    "ui": "workspace:*",
+    "ui-injected": "workspace:ui@*"
+  },
+  "dependenciesMeta": {
+    "ui-injected": { "injected": true }
+  }
+}

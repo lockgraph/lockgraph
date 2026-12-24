@@ -63,7 +63,7 @@ export const fixtures = [
     ],
     tool: {
       alias: 'pm-pnpm-10',
-      version: '10.34.9',
+      version: '10.34.10',
       runtime: 'node22',
       bin: 'bin/pnpm.cjs',
     },

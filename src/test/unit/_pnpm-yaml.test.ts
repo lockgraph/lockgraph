@@ -215,3 +215,35 @@ describe('emitYaml', () => {
     expect(readYaml(emitYaml(tree, { topLevelOrder: ['snapshots'] }))).toEqual(tree)
   })
 })
+
+describe('lists of maps', () => {
+  const TEXT = `lockfileVersion: '9.0'
+
+variants:
+  - resolution:
+      type: binary
+    targets:
+      - cpu: arm64
+        os: darwin
+      - cpu: x64
+        os: linux
+  - {}
+  - plain
+`
+
+  it('are read and written back', () => {
+    const value = readYaml(TEXT)
+
+    expect(value.variants).toEqual([
+      { resolution: { type: 'binary' }, targets: [{ cpu: 'arm64', os: 'darwin' }, { cpu: 'x64', os: 'linux' }] },
+      {},
+      'plain',
+    ])
+    expect(readYaml(emitYaml(value, { topLevelOrder: ['lockfileVersion', 'variants'] }))).toEqual(value)
+  })
+
+  it('leave quoted and one-line items alone', () => {
+    expect(readYaml("items:\n  - 'a: b'\n  - {c: d}\n  - https://example.com\n").items)
+      .toEqual(['a: b', { c: 'd' }, 'https://example.com'])
+  })
+})

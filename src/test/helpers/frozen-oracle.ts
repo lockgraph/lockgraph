@@ -149,11 +149,11 @@ export const FROZEN_ORACLE_MATRIX: readonly FrozenOracleAdapter[] = Object.freez
     nativePnpmLockfileVersion: '9.0', nodeRange: '>=18.12',
   },
   {
-    family: 'pnpm', format: 'pnpm-v9', version: '10.34.9', alias: 'pm-pnpm-10', binName: 'pnpm',
+    family: 'pnpm', format: 'pnpm-v9', version: '10.34.10', alias: 'pm-pnpm-10', binName: 'pnpm',
     nativePnpmLockfileVersion: '9.0', nodeRange: '>=18.12',
   },
   {
-    family: 'pnpm', format: 'pnpm-v9', version: '12.26.0', alias: 'pm-pnpm-12', binName: 'pnpm',
+    family: 'pnpm', format: 'pnpm-v9', version: '12.30.1', alias: 'pm-pnpm-12', binName: 'pnpm',
     runtime: 'native', nativePnpmLockfileVersion: '9.0', nodeRange: '>=18',
   },
   {
@@ -164,7 +164,7 @@ export const FROZEN_ORACLE_MATRIX: readonly FrozenOracleAdapter[] = Object.freez
     // bun 1.4 writes `lockfileVersion: 2` for a NEW lock while still accepting a
     // 1 and leaving it alone, so both generations are live and both are pinned —
     // 1.3.14 is kept as the v1 WRITER (and as the binary that refuses a v2).
-    family: 'bun', format: 'bun-text-v2', version: '1.4.5', alias: 'pm-bun-v2', binName: 'bun',
+    family: 'bun', format: 'bun-text-v2', version: '1.5.0', alias: 'pm-bun-v2', binName: 'bun',
     runtime: 'native', nativeBunLockfileVersion: 2,
   },
 ])

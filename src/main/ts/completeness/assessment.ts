@@ -77,6 +77,7 @@ const nonRegistryTargets = new Set<TargetProfile['format']>([
   'pnpm-v5',
   'pnpm-v6',
   'pnpm-v9',
+  'pnpm-v13',
   'lockgraph',
 ])
 

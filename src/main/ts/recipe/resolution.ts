@@ -694,7 +694,8 @@ export function stringifyForPnpm(can: ResolutionCanonical): PnpmStringifyOutput 
       }
       return { tarball: `${can.url}#${can.sha}` }
     case 'directory':
-      return { directory: can.path }
+      // The model knows a `file:` path, not what is there; pnpm tells a tarball by its name.
+      return /\.(?:tgz|tar\.gz|tar)$/i.test(can.path) ? { tarball: `file:${can.path}` } : { directory: can.path }
     case 'unknown':
       return { extra: { tarball: can.raw } }
   }

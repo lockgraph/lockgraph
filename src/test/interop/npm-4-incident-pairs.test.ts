@@ -24,6 +24,7 @@ const OTHER_FORMATS: FormatId[] = [
   'pnpm-v5',
   'pnpm-v6',
   'pnpm-v9',
+  'pnpm-v13',
   'bun-text',
 ]
 
@@ -50,10 +51,10 @@ function npm4NativeFixture(name: 'patch' | 'npm-extension'): {
 }
 
 describe('interop: npm-4 incident-pair coverage', () => {
-  it('registers all 38 ordered incident pairs exactly once', () => {
-    expect(incidentContracts).toHaveLength(38)
+  it('registers all 40 ordered incident pairs exactly once', () => {
+    expect(incidentContracts).toHaveLength(40)
     expect(new Set(incidentContracts.map(contract =>
-      `${contract.from} -> ${contract.to}`))).toHaveLength(38)
+      `${contract.from} -> ${contract.to}`))).toHaveLength(40)
   })
 
   it.each(OTHER_FORMATS)(

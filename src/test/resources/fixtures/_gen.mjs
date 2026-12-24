@@ -61,6 +61,10 @@ const ADAPTERS = [
     args: ['install', '--lockfile-only'], lockfile: 'pnpm-lock.yaml' },
   { id: 'pnpm-v9',       alias: 'pm-pnpm-10', bin: 'pnpm', runtime: 'node',
     args: ['install', '--lockfile-only'], lockfile: 'pnpm-lock.yaml' },
+  // Seeded with the case's v9 lock, so that both files describe one install.
+  { id: 'pnpm-v13',      alias: 'pm-pnpm-12', bin: 'pnpm', runtime: 'native',
+    args: ['install', '--lockfile-only'], lockfile: 'pnpm-lock.yaml', seed: 'pnpm-v9',
+    append: { 'pnpm-workspace.yaml': 'lockfile:\n  format: v13\n' } },
   { id: 'bun-text',      alias: 'bun',        bin: 'bun',  runtime: 'native',
     args: ['install', '--lockfile-only'], lockfile: 'bun.lock' },
 ]
@@ -235,6 +239,12 @@ async function runOne (caseName, caseConfig, adapter) {
       for (const [name, content] of Object.entries(adapter.setup)) {
         fs.writeFileSync(path.join(tempRoot, name), content)
       }
+    }
+    for (const [name, content] of Object.entries(adapter.append ?? {})) {
+      fs.appendFileSync(path.join(tempRoot, name), content)
+    }
+    if (adapter.seed) {
+      fs.copyFileSync(path.join(LOCKFILES_DIR, caseName, `${adapter.seed}.lock`), path.join(tempRoot, adapter.lockfile))
     }
 
     let binPath, cmd, args

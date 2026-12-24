@@ -82,7 +82,7 @@ Generated format codes use the following notation in the tables:
 
 - `YARN_BERRY_V{4..10}_X` means the seven concrete codes from
   `YARN_BERRY_V4_X` through `YARN_BERRY_V10_X`;
-- `NPM_V{2,3}_X` and `PNPM_V{6,9}_X` expand to the two named versions;
+- `NPM_V{2,3}_X` and `PNPM_V{6,9,13}_X` expand to the named versions;
 - `{BUN_TEXT,NPM,PNPM,YARN_CLASSIC}_X` expands to those four concrete prefixes.
 
 For example, `YARN_BERRY_V9_UNKNOWN_METADATA_DROPPED` is the v9 member of
@@ -139,6 +139,7 @@ so runtime output remains directly searchable.
 | `PNPM_UNRESOLVED_DEP` | warning | A pnpm dependency reference could not be bound to a package/snapshot. | Restore the missing record or provide manifests. |
 | `PNPM_WORKSPACE_LINK_PEER_BOUND` | info | A resolved-tree `link:` slot names a workspace member that the consumer's peer edge already binds. Nothing is lost; the slot is replayed verbatim. | No action; this is observability. |
 | `PNPM_WORKSPACE_LINK_EDGE_DROPPED` | warning | A resolved-tree `link:` slot names a workspace member with no peer binding (hashed peer set, or an `overrides:` redirect). A published package carries no dependency edge into a workspace member, so the slot is replayed verbatim but no edge models it. | Supply the consumer's manifest, or accept the loss. |
+| `PNPM_ONLY_STATE_DROPPED` | warning | Output for another manager leaves out something only pnpm acts on: its boot document (`document:boot`) or a project field beside the dependencies (`importer[<path>]:<key>`). `data.feature` names it. | None; the packages are the same. Target a pnpm format to keep it. |
 | `PNPM_WORKSPACE_PEER_ATTR_MISSING` | warning | Workspace-peer projection lacks the original peer attribute needed for faithful output. | Supply complete manifest/evidence data. |
 | `PNPM_WORKSPACE_PEER_ATTR_COLLISION` | warning | Several workspace-peer facts project to incompatible attributes. | Resolve the conflicting workspace/peer declarations. |
 | `PNPM_V5_DUAL_TOP_LEVEL_DRIFT` | warning | v5 `dependencies` and `devDependencies`/`optionalDependencies` views disagree. | Regenerate or reconcile the top-level maps. |
@@ -147,11 +148,11 @@ so runtime output remains directly searchable.
 | `PNPM_V5_PEER_UNSATISFIED` | warning | No v5 layout candidate satisfies the peer. | Correct/pin the peer declaration. |
 | `PNPM_V5_PEER_AMBIGUOUS` | warning | Multiple v5 peer candidates are equally valid. | Supply manifests/layout evidence or disambiguate. |
 | `PNPM_V5_NO_MANIFESTS` | warning | v5 peer reconstruction required manifests. | Pass complete manifests. |
-| `PNPM_V{6,9}_SNAPSHOTS_MISSING` | warning | The schema expects a snapshots/package view that is absent. | Regenerate with the matching pnpm generation. |
-| `PNPM_V{6,9}_PEER_BOUND` | info | A peer was successfully bound from pnpm layout evidence. | No action. |
-| `PNPM_V{6,9}_PEER_UNSATISFIED` | warning | No pnpm layout candidate satisfies the peer. | Correct/pin the peer. |
-| `PNPM_V{6,9}_PEER_AMBIGUOUS` | warning | Several pnpm candidates can satisfy the peer. | Supply manifests or disambiguate the graph. |
-| `PNPM_V{6,9}_NO_MANIFESTS` | warning | Peer/workspace reconstruction lacks manifests. | Pass complete manifests. |
+| `PNPM_V{6,9,13}_SNAPSHOTS_MISSING` | warning | The schema expects a snapshots/package view that is absent. | Regenerate with the matching pnpm generation. |
+| `PNPM_V{6,9,13}_PEER_BOUND` | info | A peer was successfully bound from pnpm layout evidence. | No action. |
+| `PNPM_V{6,9,13}_PEER_UNSATISFIED` | warning | No pnpm layout candidate satisfies the peer. | Correct/pin the peer. |
+| `PNPM_V{6,9,13}_PEER_AMBIGUOUS` | warning | Several pnpm candidates can satisfy the peer. | Supply manifests or disambiguate the graph. |
+| `PNPM_V{6,9,13}_NO_MANIFESTS` | warning | Peer/workspace reconstruction lacks manifests. | Pass complete manifests. |
 | `YARN_CLASSIC_UNKNOWN_FIELD` | info | An unrecognised Classic entry field was preserved/ignored. | Usually none; inspect when exact fidelity is required. |
 | `YARN_CLASSIC_MISSING_ENTRY` | warning | A dependency descriptor has no matching Classic lock entry. | Restore the entry or supply resolution manifests. |
 | `YARN_CLASSIC_NO_MANIFESTS` | warning | Classic resolution/peer reconstruction lacks manifests. | Pass complete manifests. |

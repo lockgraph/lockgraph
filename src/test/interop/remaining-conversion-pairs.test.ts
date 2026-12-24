@@ -20,6 +20,7 @@ const FORMAT_IDS: FormatId[] = [
   'pnpm-v5',
   'pnpm-v6',
   'pnpm-v9',
+  'pnpm-v13',
   'bun-text',
   'bun-text-v2',
   'deno-v2',
@@ -82,16 +83,16 @@ describe('interop: complete conversion-matrix coverage', () => {
       `${contract.from} -> ${contract.to}`))).toEqual(EXPECTED_REMAINING_PAIRS)
   })
 
-  it('covers every ordered pair among all 21 public formats exactly once', () => {
+  it('covers every ordered pair among all 22 public formats exactly once', () => {
     const registered = new Set(CONTRACTS.map(contract =>
       `${contract.from} -> ${contract.to}`))
 
-    expect(CONTRACTS).toHaveLength(420)
-    expect(registered).toHaveLength(420)
+    expect(CONTRACTS).toHaveLength(462)
+    expect(registered).toHaveLength(462)
     expect(CONTRACTS.filter(contract =>
-      contract.unsupportedReason === undefined)).toHaveLength(349)
+      contract.unsupportedReason === undefined)).toHaveLength(387)
     expect(CONTRACTS.filter(contract =>
-      contract.unsupportedReason !== undefined)).toHaveLength(71)
+      contract.unsupportedReason !== undefined)).toHaveLength(75)
     for (const from of FORMAT_IDS) {
       for (const to of FORMAT_IDS) {
         if (from !== to) expect(registered).toContain(`${from} -> ${to}`)
@@ -99,10 +100,10 @@ describe('interop: complete conversion-matrix coverage', () => {
     }
   })
 
-  it('registers 68 manifest-backed Deno outputs and 68 fail-closed Deno inputs', () => {
+  it('registers 72 manifest-backed Deno outputs and 72 fail-closed Deno inputs', () => {
     const forward = CONTRACTS.filter(contract =>
       DENO_FORWARD_PAIRS.has(`${contract.from} -> ${contract.to}`))
-    expect(forward).toHaveLength(68)
+    expect(forward).toHaveLength(72)
     expect(forward.every(contract =>
       contract.unsupportedReason === undefined
       && contract.enrichRequired?.includes('manifests') === true,
@@ -110,7 +111,7 @@ describe('interop: complete conversion-matrix coverage', () => {
 
     const reverse = CONTRACTS.filter(contract =>
       DENO_REVERSE_PAIRS.has(`${contract.from} -> ${contract.to}`))
-    expect(reverse).toHaveLength(68)
+    expect(reverse).toHaveLength(72)
     expect(new Set(reverse.map(contract =>
       `${contract.from} -> ${contract.to}`))).toEqual(DENO_REVERSE_PAIRS)
 

@@ -22,6 +22,7 @@ import {
   detectFormat,
   formatAdapterStateCompatible,
   formatAdapterStateSubjects,
+  formatIncidentalStateSubjects,
   hasFormatAdapterState,
   parseFormat,
   stringifyFormat,
@@ -114,7 +115,7 @@ function observedPolicyCarrier(
 ): readonly OverrideConstraint[] | null | undefined {
   const carrier = format === 'pnpm-v5'
     ? pnpmV5.getPnpmV5OverridesCanonical(graph)
-    : format === 'pnpm-v6' || format === 'pnpm-v9'
+    : format === 'pnpm-v6' || format === 'pnpm-v9' || format === 'pnpm-v13'
       ? getPnpmOverridesCanonical(graph)
       : isBunTextFormat(format)
         ? bunText.getBunOverridesCanonical(graph)
@@ -128,7 +129,7 @@ function observedManifestKnowledge(
   format: FormatId,
   graph: Graph,
 ): InternalEvidenceState['observedManifestKnowledge'] {
-  if (format !== 'pnpm-v6' && format !== 'pnpm-v9' && format !== 'npm-4') return undefined
+  if (format !== 'pnpm-v6' && format !== 'pnpm-v9' && format !== 'pnpm-v13' && format !== 'npm-4') return undefined
   const observed = format === 'npm-4'
     ? npm4ManifestExtensionFeatureOf(graph)
     : pnpmManifestExtensionFeatureOf(graph)
@@ -247,6 +248,14 @@ export function stringifyProjected(
           target: format,
         },
       ))
+    }
+    for (const subject of formatIncidentalStateSubjects(lineage.sourceFormat, graph, format)) {
+      emittedDiagnostics.push({
+        code: 'PNPM_ONLY_STATE_DROPPED',
+        severity: 'warning',
+        message: `${JSON.stringify(subject)} is for pnpm alone and is left out of ${format}`,
+        data: { feature: subject, sourceFormat: lineage.sourceFormat, target: format },
+      })
     }
   }
   if (lineage?.mutated === true

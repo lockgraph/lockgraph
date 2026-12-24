@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parse as parseAs, stringify as stringifyAs } from '../../main/ts/api/format-api.ts'
+import { rebindFormatAdapterState } from '../../main/ts/api/format-registry.ts'
+import { readYaml } from '../../main/ts/formats/_pnpm-yaml.ts'
 import { check, enrich, optimize, parse, stringify } from '../../main/ts/formats/pnpm-v9.ts'
 import {
+  expectEmptyGraphDiff,
   fixture,
   parseFixtureGraph,
   type PnpmFamilySpec,
@@ -19,7 +23,7 @@ const SPEC: PnpmFamilySpec = {
   diagPrefix: 'PNPM_V9',
   fixtureSuffix: 'pnpm-v9.lock',
   adapter: { check, parse, stringify, enrich, optimize },
-  crossVersionRejects: ['pnpm-v5.lock', 'pnpm-v6.lock'],
+  crossVersionRejects: ['pnpm-v5.lock', 'pnpm-v6.lock', 'pnpm-v13.lock'],
 }
 
 registerPnpmFlatSuite(SPEC)
@@ -551,5 +555,251 @@ describe('stringify — YAML explicit snapshot keys', () => {
     const out = stringify(parse(explicitKeyLock()))
     expect(out).toContain(`\n  ? '${EXPLICIT_KEY}'\n  : dependencies:\n`)
     expect(out).not.toContain(`\n  '${EXPLICIT_KEY}':`)
+  })
+})
+
+describe('pnpm-v9 — what the lock records beside the graph', () => {
+  const HEAD = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+`
+  const rewritten = (lockfile: string): string => stringify(parse(lockfile))
+
+  const BOOT = `---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    packageManagerDependencies:
+      pnpm:
+        specifier: 12.30.1
+        version: 12.30.1
+
+---
+`
+
+  it('keeps the boot document in front of the lock', () => {
+    const lockfile = fixture('simple/pnpm-v9.lock')
+
+    expect(check(BOOT + lockfile)).toBe(true)
+    expect(rewritten(BOOT + lockfile)).toBe(BOOT + rewritten(lockfile))
+    expectEmptyGraphDiff(parse(BOOT + lockfile).diff(parse(lockfile)))
+  })
+
+  it('leaves what only pnpm uses out of another format, with a warning', () => {
+    const importers = "importers:\n\n  .:\n    dependencies:"
+    const lockfile = BOOT + fixture('simple/pnpm-v9.lock').replace(importers, importers.replace('    dep', '    publishDirectory: dist\n    dep'))
+    const warnings: unknown[] = []
+    const output = stringifyAs('bun-text', parseAs('pnpm-v9', lockfile), {
+      onDiagnostic: ({ code, data }) => { if (code === 'PNPM_ONLY_STATE_DROPPED') warnings.push(data?.feature) },
+    })
+
+    expect(output).toBe(stringifyAs('bun-text', parseAs('pnpm-v9', fixture('simple/pnpm-v9.lock'))))
+    expect(warnings).toEqual(['importer[.]:publishDirectory', 'document:boot'])
+  })
+
+  it('leaves the boot document out of v6, whose pnpm reads one document, and keeps the importer fields', () => {
+    const importers = "importers:\n\n  .:\n    dependencies:"
+    const lockfile = fixture('simple/pnpm-v9.lock').replace(importers, importers.replace('    dep', '    publishDirectory: dist\n    dep'))
+    const warnings: unknown[] = []
+    const output = stringifyAs('pnpm-v6', parseAs('pnpm-v9', BOOT + lockfile), {
+      onDiagnostic: ({ code, data }) => { if (code === 'PNPM_ONLY_STATE_DROPPED') warnings.push(data?.feature) },
+    })
+
+    expect(output).toMatch(/^lockfileVersion: '6\.0'/)
+    expect(output.match(/^---$/m)).toBeNull()
+    expect(output).toMatch(/^publishDirectory: dist$/m)
+    expect(warnings).toEqual(['document:boot'])
+  })
+
+  it('writes the importer fields in the order of pnpm', () => {
+    const version = '\n        specifier: 2.1.3\n        version: 2.1.3\n'
+    const lockfile = `${HEAD}
+importers:
+
+  .:
+    dependencies:
+      ms:${version}    dependenciesMeta:
+      ms:
+        injected: true
+    devDependencies:
+      other:
+        specifier: npm:ms@2.1.3
+        version: ms@2.1.3
+    publishDirectory: dist
+
+packages:
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-AAAA}
+
+snapshots:
+
+  ms@2.1.3: {}
+`
+
+    expect(rewritten(lockfile)).toBe(lockfile)
+    expect(stringifyAs('pnpm-v6', parseAs('pnpm-v9', lockfile)))
+      .toMatch(/devDependencies:[^]*dependenciesMeta:[^]*publishDirectory:/)
+  })
+
+  it('reads a lock that starts with a byte order mark', () => {
+    const lockfile = BOOT + fixture('simple/pnpm-v9.lock')
+
+    expect(check(`\uFEFF${lockfile}`)).toBe(true)
+    expect(rewritten(`\uFEFF${lockfile}`)).toBe(rewritten(lockfile))
+  })
+
+  it('tells the version of the lock from the version of the boot document', () => {
+    const older = fixture('simple/pnpm-v6.lock')
+
+    expect(check(BOOT + older)).toBe(false)
+    expect(() => parse(BOOT + older)).toThrow('9.0')
+  })
+
+  it('keeps the order the project configures its overrides in', () => {
+    const lockfile = `${HEAD}
+overrides:
+  zebra: 1.0.0
+  apple: 2.0.0
+
+importers:
+
+  .: {}
+`
+
+    expect(rewritten(lockfile)).toContain('overrides:\n  zebra: 1.0.0\n  apple: 2.0.0\n')
+  })
+
+  it('keeps the importer fields that are not dependencies', () => {
+    const lockfile = `${HEAD}
+importers:
+
+  .:
+    dependencies:
+      ms:
+        specifier: 2.1.3
+        version: 2.1.3
+    dependenciesMeta:
+      ms:
+        injected: true
+    publishDirectory: dist
+
+packages:
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-AAAA}
+
+snapshots:
+
+  ms@2.1.3: {}
+`
+    expect(rewritten(lockfile)).toBe(lockfile)
+
+    const original = parse(lockfile)
+    const removed = original.mutate(m => {
+      m.removeEdge('.@0.0.0', 'ms@2.1.3', 'dep')
+      m.removeNode('ms@2.1.3')
+      m.removeTarball({ name: 'ms', version: '2.1.3' })
+    }).graph
+    const output = stringify(rebindFormatAdapterState('pnpm-v9', original, removed).graph)
+    expect(output).not.toContain('dependenciesMeta')
+    expect(output).toContain('publishDirectory: dist')
+  })
+
+  it('keeps package fields and resolutions the model does not know', () => {
+    const lockfile = `${HEAD}
+importers:
+
+  .:
+    devDependencies:
+      node:
+        specifier: runtime:^22.0.0
+        version: runtime:22.0.0
+      packed:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  node@runtime:22.0.0:
+    resolution:
+      type: variations
+      variants:
+        - resolution:
+            integrity: sha256-AAAA
+            type: binary
+            url: https://example.com/node.tar.gz
+          targets:
+            - cpu: arm64
+              os: darwin
+    hasBin: true
+    version: 22.0.0
+
+  packed@1.0.0:
+    resolution: {integrity: sha512-BBBB}
+    bundledDependencies:
+      - inner
+    libc: glibc
+
+snapshots:
+
+  node@runtime:22.0.0: {}
+
+  packed@1.0.0: {}
+`
+    const output = readYaml(rewritten(lockfile))
+
+    expect(output.packages).toEqual(readYaml(lockfile).packages)
+    expect(parse(lockfile).tarballOf('packed@1.0.0')?.libc).toEqual(['glibc'])
+  })
+
+  it.each(['pnpm-v5', 'pnpm-v6', 'pnpm-v9', 'pnpm-v13'] as const)('writes a local tarball as a tarball in %s', format => {
+    const lockfile = `${HEAD}
+importers:
+
+  .:
+    dependencies:
+      packed:
+        specifier: file:vendor/packed-1.2.3.tgz
+        version: file:vendor/packed-1.2.3.tgz
+
+packages:
+
+  packed@file:vendor/packed-1.2.3.tgz:
+    resolution: {integrity: sha512-AAAA, tarball: file:vendor/packed-1.2.3.tgz}
+    version: 1.2.3
+
+snapshots:
+
+  packed@file:vendor/packed-1.2.3.tgz: {}
+`
+    const output = stringifyAs(format, parseAs('pnpm-v9', lockfile), { strict: false })
+
+    expect(output).toMatch(/"?tarball"?: "?file:vendor\/packed-1\.2\.3\.tgz/)
+    expect(output).not.toContain('directory')
+    if (format === 'pnpm-v9') expect(output).toBe(lockfile)
+  })
+
+  it('reads two names an importer gives to one workspace', () => {
+    const lockfile = `${HEAD}
+importers:
+
+  .:
+    dependencies:
+      first:
+        specifier: workspace:shared@*
+        version: link:packages/shared
+      second:
+        specifier: workspace:shared@*
+        version: link:packages/shared
+
+  packages/shared: {}
+`
+
+    expect(readYaml(rewritten(lockfile)).importers).toEqual(readYaml(lockfile).importers)
   })
 })

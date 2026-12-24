@@ -288,6 +288,8 @@ const FORMAT_WRITERS: Partial<Record<FormatId, (v: ManagerVersion) => boolean>> 
   'pnpm-v5': v => v.major >= 3 && v.major <= 7,
   'pnpm-v6': v => v.major === 8,
   'pnpm-v9': v => v.major >= 9,
+  // pnpm 12.19 writes it on request (`lockfile.format: v13`), pnpm 13 by default.
+  'pnpm-v13': v => v.major > 12 || (v.major === 12 && (v.minor ?? -1) >= 19),
   'bun-text': v => v.major > 1 || (v.major === 1 && (v.minor ?? -1) >= 2),
   // bun writes generation 2 from 1.4; below that it writes 1 and REFUSES a 2.
   'bun-text-v2': v => v.major > 1 || (v.major === 1 && (v.minor ?? -1) >= 4),
@@ -399,6 +401,8 @@ function resolvedCapabilities(
     case 'pnpm-v5': return pnpmV5(version)
     case 'pnpm-v6': return { capabilities: pnpmV6, ambiguous: [] }
     case 'pnpm-v9': return pnpmV9(version)
+    // Every pnpm that writes v13 has the features a v9 target must ask about.
+    case 'pnpm-v13': return pnpmV9(version ?? { major: 12 })
     case 'bun-text': return { capabilities: bunText, ambiguous: [] }
     case 'bun-text-v2': return { capabilities: bunTextV2, ambiguous: [] }
     case 'deno-v2':

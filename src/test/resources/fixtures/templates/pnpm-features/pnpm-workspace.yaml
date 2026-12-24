@@ -1,0 +1,14 @@
+packages:
+  - "packages/*"
+catalog:
+  ms: 2.1.3
+catalogs:
+  legacy:
+    semver: ^5.7.0
+overrides:
+  loose-envify: 1.4.0
+  js-tokens@3: 4.0.0
+ignoredOptionalDependencies:
+  - bufferutil
+patchedDependencies:
+  ansi-regex@5.0.1: patches/ansi-regex@5.0.1.patch

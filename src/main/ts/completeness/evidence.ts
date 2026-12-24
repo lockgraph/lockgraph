@@ -55,6 +55,7 @@ const formats = new Set<FormatId>([
   'pnpm-v5',
   'pnpm-v6',
   'pnpm-v9',
+  'pnpm-v13',
   'bun-text',
   'bun-text-v2',
   'lockgraph',
@@ -306,7 +307,9 @@ export function withSourceVersion(context: EvidenceContext, version: string): Ev
       ? major === 8
       : state.source.format === 'pnpm-v9'
         ? major >= 9
-        : true
+        : state.source.format === 'pnpm-v13'
+          ? major >= 12
+          : true
   if (!compatible) throw new TypeError(`source manager version is incompatible with ${state.source.format}`)
   const source = Object.freeze({ ...state.source, version })
   return createContext({

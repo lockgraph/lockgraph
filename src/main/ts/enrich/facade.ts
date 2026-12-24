@@ -65,6 +65,7 @@ import * as npm4 from '../formats/npm-4.ts'
 import * as pnpmV5 from '../formats/pnpm-v5.ts'
 import * as pnpmV6 from '../formats/pnpm-v6.ts'
 import * as pnpmV9 from '../formats/pnpm-v9.ts'
+import * as pnpmV13 from '../formats/pnpm-v13.ts'
 import * as yarnBerryV4 from '../formats/yarn-berry-v4.ts'
 import * as yarnBerryV5 from '../formats/yarn-berry-v5.ts'
 import * as yarnBerryV6 from '../formats/yarn-berry-v6.ts'
@@ -320,6 +321,12 @@ const SOURCE_ADAPTER_REGISTRY: Readonly<Record<FormatId, SourceAdapterContract>>
     enrich(graph, { manifests }) {
       const manifestOptions = manifests === undefined ? {} : { manifests }
       return pnpmV9.enrich(graph, manifestOptions)
+    },
+  },
+  'pnpm-v13': {
+    enrich(graph, { manifests }) {
+      const manifestOptions = manifests === undefined ? {} : { manifests }
+      return pnpmV13.enrich(graph, manifestOptions)
     },
   },
   'yarn-berry-v4': { enrich: graph => yarnBerryV4.enrich(graph) },

@@ -80,6 +80,15 @@ export function quoted(value: string): YamlQuotedScalar {
   return { [QUOTED_TAG]: true, value }
 }
 
+/** The plain data of a tree built with `flowMap` and `quoted`. */
+export function withoutYamlStyle(value: unknown): unknown {
+  if (isQuotedScalar(value)) return value.value
+  if (isFlowMap(value)) return withoutYamlStyle(value.entries)
+  if (Array.isArray(value)) return value.map(withoutYamlStyle)
+  if (!isPlainObject(value)) return value
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutYamlStyle(item)]))
+}
+
 function isFlowMap(value: unknown): value is YamlFlowMap {
   return value !== null && typeof value === 'object' && (value as YamlFlowMap)[FLOW_MAP_TAG] === true
 }
@@ -144,9 +153,7 @@ export function emitYaml(
         lines.push(`${emitScalarKey(key)}: []`)
       } else {
         lines.push(`${emitScalarKey(key)}:`)
-        for (const item of value) {
-          lines.push(`- ${emitScalar(item)}`)
-        }
+        for (const item of value) emitListItem(lines, item, '', 0)
       }
     } else if (typeof value === 'boolean') {
       lines.push(`${emitScalarKey(key)}: ${value}`)
@@ -399,6 +406,12 @@ function readBlockSequence(reader: YamlReader, baseIndent: number): unknown[] {
     const content = line.slice(indent)
     if (content !== '-' && !content.startsWith('- ')) break
     const itemRaw = content === '-' ? '' : content.slice(2)
+    const item = itemRaw.trimStart()
+    if (!isFlowOrQuotedStart(item) && findKeyColon(item) >= 0) {
+      reader.pos++
+      out.push(readBlockMap(reader, indent + content.length - item.length, item))
+      continue
+    }
     out.push(parseInlineValue(stripInlineComment(itemRaw).trim()))
     reader.pos++
   }
@@ -640,9 +653,7 @@ function emitBlockMapEntry(
       lines.push(`${indent}${emittedKey}: []`)
     } else {
       lines.push(`${indent}${emittedKey}:`)
-      for (const item of value) {
-        lines.push(`${indent}- ${emitScalar(item)}`)
-      }
+      for (const item of value) emitListItem(lines, item, indent, depth)
     }
   } else if (typeof value === 'boolean') {
     lines.push(`${indent}${emittedKey}: ${value}`)
@@ -651,6 +662,17 @@ function emitBlockMapEntry(
   } else {
     lines.push(`${indent}${emittedKey}: ${emitScalar(value)}`)
   }
+}
+
+/** A map in a list starts on the dash line and continues two spaces deeper. */
+function emitListItem(lines: string[], item: unknown, indent: string, depth: number): void {
+  if (!isPlainObject(item) || Object.keys(item).length === 0) {
+    lines.push(`${indent}- ${isPlainObject(item) ? '{}' : emitScalar(item)}`)
+    return
+  }
+  const entryLines: string[] = []
+  emitBlockMap(entryLines, item as YamlMap, depth + 1)
+  lines.push(`${indent}- ${entryLines[0]!.slice(indent.length + 2)}`, ...entryLines.slice(1))
 }
 
 /**

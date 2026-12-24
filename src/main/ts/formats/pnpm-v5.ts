@@ -110,6 +110,7 @@ import {
   isPlainObject,
   locatePnpmRootNode,
   normalizeLineEndings,
+  inRecordedOrder,
   prunePnpmSidecar,
   relativeImporterPath,
   resolveLinkPath,
@@ -1064,7 +1065,7 @@ function writePnpmV5Overrides(context: PnpmV5StringifyContext, out: YamlMap): vo
     effectiveOverrides = { ...(context.sidecar?.overrides ?? {}), ...projected }
   }
   if (effectiveOverrides !== undefined && Object.keys(effectiveOverrides).length > 0) {
-    out.overrides = sortRecord(effectiveOverrides) as YamlMap
+    out.overrides = inRecordedOrder(effectiveOverrides, context.sidecar?.overrides) as YamlMap
   }
 }
 

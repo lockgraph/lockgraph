@@ -206,6 +206,22 @@ this is only how npm-2 *carries* it.
   > `"version": "0.0.0"` in both places passes `npm ci`, but a write-enabled
   > `npm install` or `npm install --package-lock-only` deletes
   > `packages[""].version` (it leaves the top-level one).
+- The root entry's `name` is written only when the root manifest has one. The
+  top-level `name` is always there: for a nameless manifest npm fills it with the
+  directory's name. npm 7.0 to 7.20.3 also left the entry's name out when it was equal
+  to the directory's, so a lock without it does not prove the manifest has none. The
+  graph takes the root's name from the top level and records it as a placeholder (the
+  lockgraph format writes `placeholder=name`), and the npm-2, npm-3 and npm-4 writers
+  leave `packages[""].name` out. npm-1 is not affected: npm 6 writes no `name` at all
+  for a nameless manifest.
+
+  > **Measured** · npm 7.0.0 to 12.2.3 · 2026-12-24 · a manifest without `name`, or with
+  > an empty one, in the directory `My-App` gives `"name": "My-App"` at the top and no
+  > `packages[""].name`, in every version tried. With `"name": "My-App"` in the
+  > manifest, 7.0.0 to 7.20.3 omit the entry's name as well; 7.20.6 and later write it.
+  > npm 9.9.4, 11.21.3 and 12.2.3: `npm ci` accepts a lock with a name the manifest does
+  > not have, but a write-enabled `npm install` deletes it. Without the added name the
+  > install leaves the lock as it is.
 - Physical installed placements remain authoritative even when their package
   identity equals the root project or a workspace manifest node. Same-format
   replay emits exactly the source-authored placements for those manifest

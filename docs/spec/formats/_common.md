@@ -1172,7 +1172,7 @@ therefore turns a refused install into an unverified one. The rule:
   - The pnpm formats and yarn-classic keep a `VerbatimIntegrity` record per node.
   - bun replays its package tuple.
 - **Formats that share that state carry it too.** npm-2, npm-3 and npm-4 share the
-  native package entry; pnpm-v6 and pnpm-v9 share a sidecar; so do bun-text and
+  native package entry; pnpm-v6, pnpm-v9 and pnpm-v13 share a sidecar; so do bun-text and
   bun-text-v2. npm-1, pnpm-v5 and yarn-classic carry only their own.
 - **Any other target: dropped, and named first.** The parse reports
   `<FORMAT>_INVALID_INTEGRITY` for each copy, naming the whole value or only the

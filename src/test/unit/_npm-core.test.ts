@@ -238,6 +238,40 @@ describe('stringify', () => {
     expect(out.packages['']!.version).toBeUndefined()
   })
 
+  // npm fills the top-level name from the directory when the manifest has none, and
+  // leaves `packages[""].name` out.
+  const namelessRoot = (root: Record<string, unknown> = { version: '1.0.0' }): string => JSON.stringify({
+    name: 'my-app',
+    ...(root.version === undefined ? {} : { version: root.version }),
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      '': { ...root, dependencies: { ms: '^2.1.3' } },
+      'node_modules/ms': { version: '2.1.3', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz', integrity: MS_SRI },
+    },
+  }, null, 2) + '\n'
+
+  it('writes no entry name for a root that has none, as npm does', () => {
+    expect(stringifyV3(parseV3(namelessRoot()))).toBe(namelessRoot())
+    expect(stringifyV3(parseV3(namelessRoot({})))).toBe(namelessRoot({}))
+  })
+
+  it('writes no entry name for a nameless root after a mutation', () => {
+    const changed = parseV3(namelessRoot()).mutate(m => {
+      m.setTarball({ name: 'ms', version: '2.1.3' }, { license: 'MIT' })
+    }).graph
+    const out = JSON.parse(stringifyV3(changed)) as { name?: string; packages: Record<string, object> }
+    expect(out.name).toBe('my-app')
+    expect(out.packages['']).not.toHaveProperty('name')
+  })
+
+  it('writes no entry name for a nameless root after a lockgraph round trip', () => {
+    for (const root of [{ version: '1.0.0' }, {}]) {
+      const out = stringifyV3(parseLockgraph(stringifyLockgraph(parseV3(namelessRoot(root)))))
+      expect(JSON.parse(out)).toEqual(JSON.parse(namelessRoot(root)))
+    }
+  })
+
   it('keeps a root version of 0.0.0 that the lock records', () => {
     const lock = v3Lock({ '': { name: 'root', version: '0.0.0' } }, { version: '0.0.0' })
     const out = JSON.parse(stringifyV3(parseV3(lock))) as {

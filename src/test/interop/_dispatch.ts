@@ -14,6 +14,7 @@ import { parse as parseNpm4, stringify as stringifyNpm4 } from '../../main/ts/fo
 import { parse as parsePnpmV5, stringify as stringifyPnpmV5 } from '../../main/ts/formats/pnpm-v5.ts'
 import { parse as parsePnpmV6, stringify as stringifyPnpmV6 } from '../../main/ts/formats/pnpm-v6.ts'
 import { parse as parsePnpmV9, stringify as stringifyPnpmV9 } from '../../main/ts/formats/pnpm-v9.ts'
+import { parse as parsePnpmV13, stringify as stringifyPnpmV13 } from '../../main/ts/formats/pnpm-v13.ts'
 import { parse as parseBunText, stringify as stringifyBunText } from '../../main/ts/formats/bun-text.ts'
 import {
   parse as parseBunTextV2,
@@ -66,6 +67,7 @@ const PARSERS: Record<FormatId, ((lockfile: string) => Graph) | undefined> = {
   'pnpm-v5': parsePnpmV5,
   'pnpm-v6': parsePnpmV6,
   'pnpm-v9': parsePnpmV9,
+  'pnpm-v13': parsePnpmV13,
   'bun-text': parseBunText,
   'bun-text-v2': parseBunTextV2,
   'deno-v2': undefined,
@@ -90,6 +92,7 @@ const STRINGIFIERS: Record<FormatId, Stringifier | undefined> = {
   'pnpm-v5': { kind: 'classic', emit: stringifyPnpmV5 },
   'pnpm-v6': { kind: 'classic', emit: stringifyPnpmV6 },
   'pnpm-v9': { kind: 'classic', emit: stringifyPnpmV9 },
+  'pnpm-v13': { kind: 'classic', emit: stringifyPnpmV13 },
   'bun-text': { kind: 'classic', emit: stringifyBunText },
   'bun-text-v2': { kind: 'classic', emit: stringifyBunTextV2 },
   'deno-v2': { kind: 'classic', emit: stringifyDenoV2 },

@@ -31,8 +31,8 @@ await writeFile('package-lock.json', stringify(graph, 'npm-3'))
 |---|---|
 | npm | `npm-1` `npm-2` `npm-3` `npm-4` |
 | yarn | `yarn-classic`, `yarn-berry-v4` … `yarn-berry-v10` |
-| pnpm | `pnpm-v5` `pnpm-v6` `pnpm-v9` |
-| bun | `bun-text` |
+| pnpm | `pnpm-v5` `pnpm-v6` `pnpm-v9` `pnpm-v13` |
+| bun | `bun-text` `bun-text-v2` |
 | deno | `deno-v2` `deno-v3` `deno-v4` `deno-v5` |
 
 All of them detect, parse and stringify. Conversion is defined for every ordered

@@ -47,7 +47,7 @@ import {
   type TarballPayload,
 } from '../graph.ts'
 import { optimizeUnreachable } from './_optimize.ts'
-import { locateAuthoritativeRootNode, npmTopLevelRootName, recordRootManifestIdentity, rootManifestIdentity } from './_root-authority.ts'
+import { locateAuthoritativeRootNode, npmTopLevelRootName, recordRootManifestIdentity, rootManifestIdentity, rootPlaceholders } from './_root-authority.ts'
 import { LockfileError } from '../api/errors.ts'
 import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
 import { parseSri, emitSriForRegistry, isEmptyIntegrity, sriRoundTrips, unparseableSriMembers } from '../recipe/integrity.ts'
@@ -747,11 +747,17 @@ function addNpmRootNode(context: NpmParseContext): void {
     peerContext: [],
     workspacePath: '',
   }
-  // npm writes the root's version only when its manifest has one. Record the
-  // absence, so a writer does not turn the synthesized `0.0.0` into a version.
-  if (rootEntry.version === undefined && lf.version === undefined) {
-    const name = rootEntry.name ?? lf.name
-    recordRootManifestIdentity(node, name === undefined ? {} : { name })
+  // npm writes the root's version only when its manifest has one, and leaves the
+  // entry's name out when the manifest has none (npm 7.0 to 7.20.3 also when it
+  // equals the directory's). Record what is absent, so no writer turns the synthesized
+  // `0.0.0` or the top-level name into a fact about the manifest.
+  const name = rootEntry.name ?? lf.name
+  const version = rootEntry.version ?? lf.version
+  if (rootEntry.name === undefined || version === undefined) {
+    recordRootManifestIdentity(node, {
+      ...(name === undefined ? {} : { name }),
+      ...(version === undefined ? {} : { version }),
+    }, rootEntry.name === undefined && name !== undefined)
   }
   builder.addNode(node)
 }
@@ -1816,7 +1822,7 @@ function buildRootEntry(
 ): Record<string, unknown> {
   const body = cloneNativeRootEntry(rootMeta, config)
   const identity = rootManifestIdentity(graph, rootNode)
-  if (identity.name === undefined) delete body.name
+  if (identity.name === undefined || rootPlaceholders(graph, rootNode).includes('name')) delete body.name
   else body.name = identity.name
   if (identity.version === undefined) delete body.version
   else body.version = identity.version

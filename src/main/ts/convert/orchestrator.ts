@@ -863,7 +863,7 @@ function pnpmWorkspacePeerRuntime(
   projection?: PnpmWorkspacePeerProjection
   targetRequirements: readonly RequirementAssessment[]
 } {
-  if (options.target.format !== 'pnpm-v6' && options.target.format !== 'pnpm-v9') {
+  if (!['pnpm-v6', 'pnpm-v9', 'pnpm-v13'].includes(options.target.format)) {
     return { targetRequirements: Object.freeze([]) }
   }
   const projection = resolvePnpmWorkspacePeerProjection(

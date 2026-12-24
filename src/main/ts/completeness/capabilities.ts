@@ -194,6 +194,7 @@ export function sourceCapabilitiesOf(
     case 'pnpm-v6':
       return { floor: pnpmV6, ambiguousDimensions: noAmbiguity() }
     case 'pnpm-v9':
+    case 'pnpm-v13':
       return { floor: pnpmV9, ambiguousDimensions: noAmbiguity() }
     case 'bun-text':
     case 'bun-text-v2':

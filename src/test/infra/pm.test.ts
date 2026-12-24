@@ -93,11 +93,11 @@ const MATRIX: PmEntry[] = [
     nodeRange: '>=18.12',
   },
   {
-    alias: 'pm-pnpm-10', binName: 'pnpm', expectedVersion: '10.34.9', runtime: 'node',
+    alias: 'pm-pnpm-10', binName: 'pnpm', expectedVersion: '10.34.10', runtime: 'node',
     nodeRange: '>=18.12',
   },
   {
-    alias: 'pm-pnpm-12', binName: 'pnpm', expectedVersion: '12.26.0', runtime: 'native',
+    alias: 'pm-pnpm-12', binName: 'pnpm', expectedVersion: '12.30.1', runtime: 'native',
     nodeRange: '>=18',
   },
   { alias: 'bun', binName: 'bun', expectedVersion: '1.3.14', runtime: 'native' },

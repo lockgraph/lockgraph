@@ -103,6 +103,7 @@ fidelity fix from turning into an "always add `npm:`" conversion rule.
 | `pnpm-v5`          | `lockfileVersion: 5.x`      | Source-only         | [pnpm-v5.md](./pnpm-v5.md) |
 | `pnpm-v6`          | `lockfileVersion: 6.x`      | Source-only         | [pnpm-v6.md](./pnpm-v6.md) |
 | `pnpm-v9`          | `lockfileVersion: '9.0'`    | Source-only         | [pnpm-v9.md](./pnpm-v9.md) |
+| `pnpm-v13`         | `"lockfileVersion": "13.0"` | Source-only       | [pnpm-v13.md](./pnpm-v13.md) |
 | `bun-text`         | `bun.lock` + `lockfileVersion: 1` | Official      | [bun-text.md](./bun-text.md) |
 | `bun-text-v2`      | `bun.lock` + `lockfileVersion: 2` | Official      | [bun-text-v2.md](./bun-text-v2.md) |
 | `bun-binary`       | `bun.lockb` filename + magic | Reverse-engineered | [bun-binary.md](./bun-binary.md) |
@@ -150,11 +151,13 @@ treat as design intent until validated by the [test bench](../08-test-bench.md).
 
 ### pnpm
 
-| pnpm semver  | `pnpm-v5` | `pnpm-v6` | `pnpm-v9` | Notes |
-|--------------|-----------|-----------|-----------|-------|
-| `>=3 <8`     | RW (default) | – | – | pnpm 7 stayed on 5.4 by default for most of its life |
-| `>=8 <9`     | R         | RW (default) | – | new package-id grammar; `packages`/`snapshots` split |
-| `>=9`        | R         | R | RW (default) | pnpm 9 jumped lockfileVersion from 6.x straight to 9.0; no v7 / v8 schemas were ever shipped |
+| pnpm semver  | `pnpm-v5` | `pnpm-v6` | `pnpm-v9` | `pnpm-v13` | Notes |
+|--------------|-----------|-----------|-----------|------------|-------|
+| `>=3 <8`     | RW (default) | – | – | – | pnpm 7 stayed on 5.4 by default for most of its life |
+| `>=8 <9`     | R         | RW (default) | – | – | new package-id grammar; `packages`/`snapshots` split |
+| `>=9 <12.19` | R         | R | RW (default) | – | pnpm 9 jumped lockfileVersion from 6.x straight to 9.0; no v7 / v8 schemas were ever shipped |
+| `>=12.19 <13` | R        | R | RW (default) | RW (opt-in) | `lockfile.format: v13` |
+| `13.0.0-alpha.0` | R     | R | R | RW (default) | rewrites a v9 lock |
 
 ### bun
 
@@ -177,7 +180,7 @@ does not shell out).
 | measured legacy corpus | RW | – | – | – | v2 has parse/emit proof; no pinned producer |
 | Deno 1.44.4 | – | RW | – | – | v3 producer- and frozen-verified |
 | Deno 2.2.8 | – | – | RW | – | v4 producer- and frozen-verified |
-| Deno 2.9.4, 2.9.6, 2.9.7 | – | – | – | RW | v5 producer- and frozen-verified |
+| Deno 2.9.4, 2.9.6, 2.9.7, 2.9.10 | – | – | – | RW | v5 producer- and frozen-verified |
 
 Each adapter accepts exactly its literal top-level version. Same-identity RW
 includes npm-section audit/fix with native JSR/remote/workspace replay. Nine
@@ -185,7 +188,7 @@ intra-Deno targets are supported: every target-v3/v4 result is frozen-verified,
 while target-v2 is parse/emit-only. V2/v3/v4 → v5 remains fail-closed pending
 complete v5 package metadata and dependency/optional/peer reclassification
 proof. With sibling manifest evidence, the four concrete sources project their
-npm subgraphs to all 16 Node-family formats (64 cells); all 64 reverse cells
+npm subgraphs to all 18 Node-family formats (72 cells); all 72 reverse cells
 remain explicitly unsupported.
 
 > **Open:** several "opt-in" rows above are educated guesses about the exact

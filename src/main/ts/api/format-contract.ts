@@ -23,6 +23,7 @@ export type FormatId =
   | 'pnpm-v5'
   | 'pnpm-v6'
   | 'pnpm-v9'
+  | 'pnpm-v13'
   | 'bun-text'
   | 'bun-text-v2'
   | 'deno-v2'

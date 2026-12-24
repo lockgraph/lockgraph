@@ -8,9 +8,11 @@ import { isDenoFormat, unknownFormatError } from './format-contract.ts'
 import { LockfileError } from './errors.ts'
 import {
   adapterStateSubjects as pnpmFlatAdapterStateSubjects,
+  pnpmOnlySubjects,
   hasAdapterState as hasPnpmFlatAdapterState,
   rebindAdapterState as rebindPnpmFlatAdapterState,
   stringifyFamily as stringifyPnpmFamily,
+  type PnpmLayoutProfileTag,
   type PnpmWorkspacePeerProjection,
 } from '../formats/_pnpm-flat-core.ts'
 import {
@@ -43,6 +45,7 @@ import * as npm4 from '../formats/npm-4.ts'
 import * as pnpmV5 from '../formats/pnpm-v5.ts'
 import * as pnpmV6 from '../formats/pnpm-v6.ts'
 import * as pnpmV9 from '../formats/pnpm-v9.ts'
+import * as pnpmV13 from '../formats/pnpm-v13.ts'
 import * as yarnBerryV4 from '../formats/yarn-berry-v4.ts'
 import * as yarnBerryV5 from '../formats/yarn-berry-v5.ts'
 import * as yarnBerryV6 from '../formats/yarn-berry-v6.ts'
@@ -81,6 +84,8 @@ interface AdapterStateRebindResult {
 interface AdapterStateContract {
   readonly hasAdapterState: (graph: Graph) => boolean
   readonly adapterStateSubjects?: (graph: Graph) => readonly string[]
+  /** State another manager has no use for: left out with a warning, never refused. */
+  readonly incidentalStateSubjects?: (graph: Graph, target: FormatId) => readonly string[]
   readonly rebindAdapterState: (
     source: Graph,
     target: Graph,
@@ -120,7 +125,7 @@ const npmFlatAdapter = (
 
 const pnpmFlatAdapter = (
   adapter: Pick<typeof pnpmV6, 'check' | 'parse' | 'stringify'>,
-  profile: 'v6-collapsed-root' | 'v9-importers-snapshots',
+  profile: PnpmLayoutProfileTag,
 ): FormatAdapter => ({
   check: adapter.check,
   parse: (input, context) => adapter.parse(input, {
@@ -162,6 +167,7 @@ const npmFlatStateAdapter = {
 
 const pnpmFlatStateAdapter = {
   adapterStateSubjects: pnpmFlatAdapterStateSubjects,
+  incidentalStateSubjects: pnpmOnlySubjects,
   hasAdapterState: hasPnpmFlatAdapterState,
   rebindAdapterState: rebindPnpmFlatAdapterState,
 } satisfies AdapterStateContract
@@ -203,6 +209,7 @@ const FORMAT_STATE_REGISTRY = {
   'pnpm-v5': pnpmV5,
   'pnpm-v6': pnpmFlatStateAdapter,
   'pnpm-v9': pnpmFlatStateAdapter,
+  'pnpm-v13': pnpmFlatStateAdapter,
   'bun-text': bunText,
   // Both generations share one adapter module, so one sidecar WeakMap and one
   // state contract — the generation is the format id, not adapter state.
@@ -259,6 +266,7 @@ export const FORMAT_REGISTRY: Readonly<Record<FormatId, FormatAdapter>> = {
   },
   'pnpm-v6': pnpmFlatAdapter(pnpmV6, 'v6-collapsed-root'),
   'pnpm-v9': pnpmFlatAdapter(pnpmV9, 'v9-importers-snapshots'),
+  'pnpm-v13': pnpmFlatAdapter(pnpmV13, 'v13-projects'),
   'bun-text': {
     check: bunText.check,
     parse: (input, context) => bunText.parse(input, { registryFor: context.registryFor }),
@@ -312,6 +320,7 @@ export const DETECTION_ORDER = [
   'yarn-berry-v6',
   'yarn-berry-v5',
   'yarn-berry-v4',
+  'pnpm-v13',
   'pnpm-v9',
   'pnpm-v6',
   'pnpm-v5',
@@ -358,8 +367,12 @@ export function formatAdapterStateCompatible(source: FormatId, target: FormatId)
   // broader "npm flat" classification.
   const npmRootCarrierCompatible = (source === 'npm-2' || source === 'npm-3')
     && (target === 'npm-2' || target === 'npm-3')
+  // pnpm v9 and v13 are two documents of one lock and share the adapter state.
+  const pnpmDocumentCompatible = (source === 'pnpm-v9' || source === 'pnpm-v13')
+    && (target === 'pnpm-v9' || target === 'pnpm-v13')
   return source === target
     || npmRootCarrierCompatible
+    || pnpmDocumentCompatible
     || (isDenoFormat(source) && isDenoFormat(target))
 }
 
@@ -395,6 +408,12 @@ export function hasFormatAdapterState(format: FormatId, graph: Graph): boolean {
 export function formatAdapterStateSubjects(format: FormatId, graph: Graph): readonly string[] {
   const adapter: AdapterStateContract | undefined = FORMAT_STATE_REGISTRY[format]
   return adapter?.adapterStateSubjects?.(graph) ?? []
+}
+
+/** @internal Source-format state that output in another format leaves out with a warning. */
+export function formatIncidentalStateSubjects(format: FormatId, graph: Graph, target: FormatId): readonly string[] {
+  const adapter: AdapterStateContract | undefined = FORMAT_STATE_REGISTRY[format]
+  return adapter?.incidentalStateSubjects?.(graph, target) ?? []
 }
 
 /** @internal Rebind source-format replay state after a graph transformation. */
