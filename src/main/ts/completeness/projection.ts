@@ -56,19 +56,25 @@ const yarnClassicMetadataDropTargets = Object.freeze(new Set<FormatId>([
   'yarn-classic',
 ]))
 
+const yarnAndBunMetadataDropTargets = Object.freeze(new Set<FormatId>([
+  ...yarnMetadataDropTargets,
+  'bun-text',
+  'bun-text-v2',
+]))
+
 /** Frozen-clean metadata drops verified per (field, target) pair. This is an
  * explicit allowlist, not the complement of the target capability table. */
 const structuralExpectedMetadataDrops: ReadonlyMap<PackageMetadataField, ReadonlySet<FormatId>> =
   new Map([
-    ['engines', yarnMetadataDropTargets],
-    ['funding', yarnMetadataDropTargets],
-    ['license', yarnMetadataDropTargets],
-    ['deprecated', yarnMetadataDropTargets],
+    ['engines', yarnAndBunMetadataDropTargets],
+    ['funding', yarnAndBunMetadataDropTargets],
+    ['license', yarnAndBunMetadataDropTargets],
+    ['deprecated', yarnAndBunMetadataDropTargets],
     ['bin', yarnClassicMetadataDropTargets],
     ['cpu', yarnClassicMetadataDropTargets],
     ['os', yarnClassicMetadataDropTargets],
-    ['libc', yarnClassicMetadataDropTargets],
-    ['hasInstallScript', yarnClassicMetadataDropTargets],
+    ['libc', new Set<FormatId>([...yarnClassicMetadataDropTargets, 'bun-text'])],
+    ['hasInstallScript', new Set<FormatId>([...yarnClassicMetadataDropTargets, 'bun-text'])],
     ['bundledDependencies', yarnClassicMetadataDropTargets],
     ['peerDependencies', yarnClassicMetadataDropTargets],
     ['peerDependenciesMeta', yarnClassicMetadataDropTargets],

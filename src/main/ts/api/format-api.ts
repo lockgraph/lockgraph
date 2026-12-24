@@ -30,7 +30,7 @@ import {
   adapterMutationLineageOf,
   attachParsedMutationLineage,
 } from './mutation-lineage.ts'
-import { getFlatSidecar } from '../formats/_npm-core.ts'
+import { getFlatSidecar, projectPeerSubjects } from '../formats/_npm-core.ts'
 import { npmTopLevelRootName, rootManifestIdentity } from '../formats/_root-authority.ts'
 import { npm4ManifestExtensionFeatureOf } from '../formats/npm-4.ts'
 import {
@@ -68,7 +68,7 @@ import { governingOverrideFor } from '../recipe/descriptor-resolve.ts'
 import {
   emitBerryChecksum,
   emitSri,
-  emitSriForRegistry,
+  emitSriForBun,
   parseBerryChecksum,
   parseSri,
   type Integrity,
@@ -233,7 +233,10 @@ export function stringifyProjected(
   const lineage = adapterMutationLineageOf(graph)
   if (lineage !== undefined
     && !formatAdapterStateCompatible(lineage.sourceFormat, format)) {
-    for (const subject of lineage.adapterStateSubjects) {
+    const dropped = isBunTextFormat(format)
+      ? [...lineage.adapterStateSubjects, ...projectPeerSubjects(graph)]
+      : lineage.adapterStateSubjects
+    for (const subject of dropped) {
       emittedDiagnostics.push(assessedDiagnostic(
         'COMPLETENESS_ADAPTER_STATE_LOST',
         `${lineage.sourceFormat} native carrier ${JSON.stringify(subject)} is same-format only and is dropped by ${format}`,
@@ -990,7 +993,7 @@ function projectedTargetIntegrities(
       continue
     }
     const sri = isBunTextFormat(target)
-      ? emitSriForRegistry(payload.integrity, payload.nativeResolution)
+      ? emitSriForBun(payload.integrity, payload.nativeResolution)
       : emitSri(payload.integrity!)
     projected.set(key, sri === undefined ? undefined : parseSri(sri))
   }
@@ -1265,6 +1268,22 @@ function projectedDenoEdgeRanges(
   return output.size === 0 ? undefined : output
 }
 
+/** bun-text writes these into each package entry, and its parse keeps them as adapter
+ * state rather than tarball metadata, so a reparse has none to compare. A new entry
+ * always carries them, and an entry the lock had keeps bun's own spelling. */
+const BUN_ENTRY_METADATA_FIELDS = [
+  'bin', 'os', 'cpu', 'libc', 'hasInstallScript', 'bundledDependencies', 'peerDependencies', 'peerDependenciesMeta',
+] as const satisfies readonly PackageMetadataField[]
+
+function withDroppedFields(
+  graph: Graph,
+  structural: ReadonlyMap<string, ReadonlySet<PackageMetadataField>> | undefined,
+  fields: readonly PackageMetadataField[],
+): ReadonlyMap<string, ReadonlySet<PackageMetadataField>> {
+  return new Map([...graph.tarballs()].map(([key]) =>
+    [key, new Set([...structural?.get(key) ?? [], ...fields])]))
+}
+
 const CONDITION_METADATA_FIELDS = ['os', 'cpu', 'libc'] as const
 
 /** Berry serializes platform metadata through `conditions:` and reparses it as
@@ -1275,6 +1294,7 @@ function projectedConditionsMetadataDrops(
   target: FormatId,
   structural: ReadonlyMap<string, ReadonlySet<PackageMetadataField>> | undefined,
 ): ReadonlyMap<string, ReadonlySet<PackageMetadataField>> | undefined {
+  if (isBunTextFormat(target)) return withDroppedFields(graph, structural, BUN_ENTRY_METADATA_FIELDS)
   if (!target.startsWith('yarn-berry-')
     || !targetProfileOf({ format: target }).capabilities.conditions) return structural
 

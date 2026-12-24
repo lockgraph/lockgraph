@@ -517,6 +517,9 @@ describe('bun-text — modify (§B Mutator surface)', () => {
         patch,
       })
       m.setTarball({ name: 'typescript', version: '5.4.5', patch }, { integrity: sri(sriOf('typescript-patched')) })
+      const [rootId] = original.roots()
+      m.addEdge(rootId!, 'typescript@5.4.5', 'dep', { range: '^5.4.5' })
+      m.addEdge(rootId!, patchedId, 'dev', { range: '^5.4.5' })
     })
 
     const { lockfile, diagnostics } = stringifyWithDiagnostics({ stringify }, result.graph)

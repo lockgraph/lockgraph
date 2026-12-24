@@ -3,6 +3,7 @@ import {
   canonicalDigest,
   emitBerryChecksum,
   emitSri,
+  emitSriForBun,
   emptyIntegrity,
   integrityEquivalent,
   isEmptyIntegrity,
@@ -247,5 +248,21 @@ describe('invalidIntegrityDiagnostic', () => {
     })
     expect(invalidIntegrityDiagnostic('PNPM', 'ms@2.1.3', `${MS_NPM_SRI} sha1-AAAA`).message)
       .toBe(`integrity ${JSON.stringify(`${MS_NPM_SRI} sha1-AAAA`)}: "sha1-AAAA" has no parseable hash; dropping`)
+  })
+})
+
+describe('emitSriForBun', () => {
+  const sha1 = `sha1-${Buffer.from('ab'.repeat(20), 'hex').toString('base64')}`
+  const sha512 = `sha512-${Buffer.from('cd'.repeat(64), 'hex').toString('base64')}`
+
+  it('writes the strongest hash alone', () => {
+    expect(emitSriForBun(parseSri(`${sha1} ${sha512}`, 'sri'), undefined)).toBe(sha512)
+    expect(emitSriForBun(parseSri(sha1, 'sri'), undefined)).toBe(sha1)
+  })
+
+  it('falls back to the sha1 in the resolved URL', () => {
+    const url = `https://registry.yarnpkg.com/ms/-/ms-2.1.3.tgz#${'ab'.repeat(20)}`
+    expect(emitSriForBun(undefined, url)).toBe(sha1)
+    expect(emitSriForBun(undefined, undefined)).toBeUndefined()
   })
 })

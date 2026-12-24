@@ -1182,7 +1182,8 @@ therefore turns a refused install into an unverified one. The rule:
 
 The value is format state, like every other native carrier: a graph operation that
 detaches the format's state (`removeUnreachable`, `modify`) loses it, and the target
-reports that as `COMPLETENESS_ADAPTER_STATE_LOST`.
+reports that as `COMPLETENESS_ADAPTER_STATE_LOST`. The npm and pnpm formats detach it
+on every mutation; the yarn formats, bun-text and Deno carry it to the edited graph.
 
 > **Measured** · npm 6.14.18, 8.19.4, 11.21.3 · pnpm 7.33.7, 8.15.9, 10.34.9 ·
 > bun 1.3.14, 1.4.5 · 2026-12-12 · against a local registry serving `ms@2.1.3`,

@@ -92,7 +92,6 @@ describe('producer-compatible unknown project metadata', () => {
     'pnpm-v5',
     'pnpm-v6',
     'pnpm-v9',
-    'bun-text',
   ] as const)('%s names a detached carrier and fails closed in strict mode', format => {
     const source = parse(format, extended(format))
     const detached = source.mutate(mutator => {
@@ -109,6 +108,13 @@ describe('producer-compatible unknown project metadata', () => {
       && diagnostic.message.includes(`top-level:${UNKNOWN_KEY}`),
     )).toBe(true)
     expect(() => stringify(format, detached)).toThrow(LockfileError)
+  })
+
+  it('bun-text keeps the carrier across a mutation', () => {
+    const mutated = parse('bun-text', extended('bun-text')).mutate(mutator => {
+      mutator.diagnostic({ code: 'TEST_MUTATION', severity: 'info', message: 'propagate' })
+    }).graph
+    expect(stringify('bun-text', mutated)).toContain(UNKNOWN_KEY)
   })
 })
 

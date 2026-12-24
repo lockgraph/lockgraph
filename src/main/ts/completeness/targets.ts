@@ -217,7 +217,22 @@ const bunText = capabilities({
   overridesConfigLocation: 'manifest',
   comparesOverridesInFrozen: true,
   overridesGrammar: 'bun-flat',
-  metadataFields: metadata('bin', 'cpu', 'os', 'peerDependencies'),
+  metadataFields: metadata('bin', 'cpu', 'os', 'bundledDependencies', 'peerDependencies', 'peerDependenciesMeta'),
+})
+
+// bun 1.4 also writes `libc` and `hasInstallScript`; bun 1.3 drops both.
+const bunTextV2 = capabilities({
+  ...bunText,
+  metadataFields: metadata(
+    'bin',
+    'cpu',
+    'os',
+    'libc',
+    'hasInstallScript',
+    'bundledDependencies',
+    'peerDependencies',
+    'peerDependenciesMeta',
+  ),
 })
 
 const deno = capabilities({
@@ -397,8 +412,8 @@ function resolvedCapabilities(
     case 'pnpm-v5': return pnpmV5(version)
     case 'pnpm-v6': return { capabilities: pnpmV6, ambiguous: [] }
     case 'pnpm-v9': return pnpmV9(version)
-    case 'bun-text':
-    case 'bun-text-v2': return { capabilities: bunText, ambiguous: [] }
+    case 'bun-text': return { capabilities: bunText, ambiguous: [] }
+    case 'bun-text-v2': return { capabilities: bunTextV2, ambiguous: [] }
     case 'deno-v2':
     case 'deno-v3':
     case 'deno-v4':

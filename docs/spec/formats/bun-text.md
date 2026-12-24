@@ -94,7 +94,7 @@ writer before relying on byte-exact same-PM round-trip of those two blocks.
 | `patch:` protocol                         | ~ | top-level `patchedDependencies` map round-trips verbatim; the per-node `Node.patch` recipe form is NOT projected to it (drops with `RECIPE_FEATURE_DROPPED`) |
 | Integrity hashes                          | ✓ | sha-family in positional slot **3** (`[id, "", inner, integrity]`), read/emitted as the SRI multiset (`_common.md` §3) |
 | `dev` / `optional` / `peer` separation    | ✓ | manifest mirror in `workspaces`; peer-deps are declarative (no peer-virt nodes) |
-| Bundled deps                              | ✗ | |
+| Bundled deps                              | ~ | an entry marked `"bundled": true` under its consumer's key; read, replayed, and written for a package an edit adds. Conversion from another format drops the mark with `RECIPE_FEATURE_DROPPED` |
 | Overrides / resolutions                   | ✓ | top-level `overrides` block (npm-shaped, flat `{name: target}` or nested); round-trips verbatim, accepts caller `StringifyOptions.overrides` (audit-fix write path), and surfaces canonically via `overridesOf(graph)` |
 | `trustedDependencies`                     | ✓ | top-level allowlist; round-trips verbatim (load-bearing for reproducibility) |
 
@@ -114,8 +114,11 @@ this is only how bun-text *carries* it.
   "<integrity>"]`, carries it in slot 2, and parse reads it there when it is a
   well-formed SRI (see Quirks). On emit, a node with no tarball-origin hash
   writes `""` in slot 3 (the slot is positional and not freely omissible).
-- A space-joined multi-algorithm SRI is preserved in full as a multiset
-  ([`_common.md` §3.5](./_common.md#35-the-multi-hash-case-and-the-equivalence-rule)).
+- A space-joined multi-algorithm SRI is read in full as a multiset
+  ([`_common.md` §3.5](./_common.md#35-the-multi-hash-case-and-the-equivalence-rule)),
+  and an entry the lock already had is written back as it was. A new entry gets
+  one hash, the strongest: given a registry manifest whose integrity is
+  `sha512-… sha1-…`, bun 1.3.14 writes `""` and bun 1.4.5 writes the sha512.
 - A value the model cannot reproduce — a member with no hash, such as a
   truncated sha512 — is written back byte for byte, because bun output replays
   the package tuple. `BUN_TEXT_INVALID_INTEGRITY` names what has no hash; other
@@ -217,7 +220,8 @@ this is only how bun-text *carries* it.
   `<consumer key>/<name>`, as bun nests it. That needs a single consumer whose
   key is known (a workspace member, or a package with a parse-time key);
   otherwise the key is `<name>@<version>`, which bun cannot find from a
-  consumer.
+  consumer. This applies to conversion only; an edited lock follows the
+  placement rules below.
 - A `packages` key is the directory bun hoists the package to, so an aliased
   dependency is keyed by its alias. When no parse-time key survives
   (cross-format projection, mutator-minted node) the emitter takes that key
@@ -271,8 +275,58 @@ this is only how bun-text *carries* it.
   > to the padded form; `--frozen-lockfile` accepts both. In the corpus, all 11
   > multi-value `os`/`cpu` lists (5 locks) are padded and all 2,157 non-empty
   > `optionalPeers` lists are compact. No lock or fresh install has a
-  > multi-value `libc`, so its form is unmeasured; a single `libc` is a string
-  > (bun 1.4.5).
+  > multi-value `libc`: a package that lists both gets no field. A single `libc`
+  > is a string (bun 1.4.5).
+- **Placement of `packages` entries.** bun rebuilds the whole tree from the
+  resolved graph each time it writes a lock, so one edited dependency can move
+  entries that no edit touched. The tree is built breadth-first:
+  1. The root comes first. Its dependencies include every workspace member.
+  2. A package's dependencies are visited by kind (workspace member, `dev`,
+     `optional`, `dependencies`, `peer`), then by name.
+  3. A dependency rises to the top level. When a directory on the way holds
+     another package under its name, it stays directly under its consumer
+     instead, never at a level in between. When that directory holds the same
+     package, nothing is added.
+  4. A peer accepts a version in its range, and any version the root itself
+     declares.
+  5. A `file:` directory always stays under its consumer. A bundled dependency
+     stays there too, and nothing it needs rises above that consumer.
+
+  Keys are written by depth, then by parent key, then by name.
+
+  > **Measured** · bun 1.3.14 (`bun-text`) and 1.4.5 (`bun-text-v2`) · 2026-12-24 ·
+  > 173 corpus locks, each rewritten with `bun install --lockfile-only` by the
+  > bun of its generation (one did not install). The rules give every key of
+  > the 172 results. The kind order was measured pairwise in two-package
+  > projects against a local registry, the same in both versions.
+- **An edited lock** (`modify`, `complete`, `enrich`, `mutate`) starts from the
+  entries it had. Emit computes the tree above for the graph as parsed and as
+  edited, and applies only the difference to the lock's keys, so a key that an
+  older bun placed elsewhere stays unless the edit is about it. An entry that
+  stays keeps its tuple; only a registry slot, dependency block, integrity or
+  manifest field (`os`, `cpu`, `bin`, ...) that the edit changed is replaced.
+- **A new entry** gets the fields bun copies from the registry manifest, in this
+  order: `dependencies`, `optionalDependencies`, `peerDependencies`,
+  `optionalPeers`, `bundled`, `os`, `cpu`, `libc`, `hasInstallScript`, `bin`.
+  bun 1.3 writes neither `libc` nor `hasInstallScript`, so `bun-text` output
+  omits them and `bun-text-v2` output has them. Neither version records
+  `engines`, `funding`, `license` or `deprecated`. A peer that only
+  `peerDependenciesMeta` names gets the range `*`.
+- `os` and `cpu` are sets over the platforms bun knows. bun writes the shorter of
+  the members and the others with `!`, in its own order; `"none"` when no known
+  platform is left; and no field when every platform is.
+
+  > **Measured** · bun 1.3.14 and 1.4.5 · 2026-12-24 · fresh installs from a local
+  > registry serving one manifest per case. `bun install` of 1.4.5 leaves a
+  > version 1 lock without `libc` and `hasInstallScript` unchanged.
+- **A required peer needs an entry.** bun refuses to read a lock in which a
+  package's required peer resolves to nothing
+  (`Failed to resolve peer dependency`), and then ignores the whole file. Emit
+  leaves such a peer out of a new entry and reports `BUN_TEXT_PEER_DROPPED`, which
+  strict output refuses.
+
+  > **Measured** · bun 1.3.14 · 2026-12-24 · an npm lock of `microsoft/vscode` whose
+  > `@microsoft/applicationinsights-channel-js` needs an absent `tslib`.
 - A `workspaces` entry's `peerDependencies` is DATA, not graph edges — parse
   routes it to the same sidecar stash as a package inner block's peer block
   (bun models no peer-virt nodes), so no `peer` edge is left behind. The
@@ -385,7 +439,7 @@ this is only how bun-text *carries* it.
   bun-text cannot encode and drops with `RECIPE_FEATURE_DROPPED`.
 - Integrity (positional slot **3**) is preserved as a multi-hash multiset —
   `sha1`, `sha256`, `sha384`, `sha512`, and every member of a space-joined SRI —
-  not collapsed to sha512-only. The shared integrity model (verbatim multiset,
+  not collapsed to sha512-only; only a new entry gets the strongest hash alone. The shared integrity model (verbatim multiset,
   per-hash origin tags, omit-never-fabricate emit) is in
   [`_common.md` §3](./_common.md#3-integrity-model); bun-text reads and
   emits SRI-origin hashes from this single positional slot.
@@ -399,6 +453,9 @@ this is only how bun-text *carries* it.
 | `overrides` → npm-2/3/4, pnpm | **project** through the canonical `OverrideConstraint[]` (npm-shaped block ⇒ npm/pnpm projection) |
 | `patchedDependencies` → non-bun | **strip** (bun-only patch-map shape) |
 | Per-node `Node.patch` (recipe form) → bun-text | **drop** with `RECIPE_FEATURE_DROPPED` (no per-node patch protocol; only the top-level `patchedDependencies` map) |
+| Bundled dependency → bun-text, from another format | **drop** the mark with `RECIPE_FEATURE_DROPPED` |
+| Required peer the lock does not install → bun-text | **drop** with `BUN_TEXT_PEER_DROPPED`; bun cannot read a lock that names it |
+| `peerDependencies` of the project or a workspace member, npm-2/3/4 → bun-text | **drop** with `COMPLETENESS_ADAPTER_STATE_LOST` (`root-entry:peerDependencies`, `package-entry:<path>:peerDependencies`); bun's frozen install refuses a lock without them |
 | Positional encoding | not user-visible — internal only |
 
 For an npm-4 source, the native raw-SRI / path patch carrier and manifest

@@ -227,6 +227,24 @@ export function getFlatSidecar(graph: Graph): NpmSidecar | undefined {
   return sidecarByGraph.get(graph)
 }
 
+/**
+ * The root's and the workspace members' own `peerDependencies`. npm keeps them as
+ * data with no graph edge, so a target that writes these manifests from the graph
+ * alone drops them.
+ */
+export function projectPeerSubjects(graph: Graph): string[] {
+  const sidecar = sidecarByGraph.get(graph)
+  if (sidecar === undefined) return []
+  const declaresPeers = (peers: Record<string, string> | undefined): boolean =>
+    Object.keys(peers ?? {}).length > 0
+  const members = [...graph.nodes()].filter(node => node.workspacePath !== undefined
+    && node.workspacePath !== '' && declaresPeers(sidecar.nodes.get(node.id)?.peerDependencies))
+  return [
+    ...(declaresPeers(sidecar.rootMeta?.peerDependencies) ? ['root-entry:peerDependencies'] : []),
+    ...members.map(member => `package-entry:${member.workspacePath}:peerDependencies`),
+  ]
+}
+
 export function rebindAdapterState(
   source: Graph,
   target: Graph,

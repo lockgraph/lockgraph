@@ -170,7 +170,7 @@ entry.
   flag. `requires` is the node's own: each dependency's declared range.
 
 > **Measured** · npm 6.14.18, npm 11.21.3 · 2026-12-13 · one project
-> (`src/test/resources/fixtures/npm-flags`) with a production dependency, dev
+> with a production dependency, dev
 > dependencies with their own dependencies, an optional dependency, a package that
 > is both an optional dependency and a dependency of the dev-only `chalk`, and a
 > bundling dependency. npm 6 writes `supports-color` and `has-flag` with neither

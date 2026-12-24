@@ -572,7 +572,7 @@ Key interactions worth stating once:
   > **Measured** · npm 6.14.18, 11.21.3 · 2026-12-13 · one project with a production
   > dependency, two dev dependencies, two optional dependencies (one also a dependency
   > of the dev-only `chalk`) and a bundling dependency, written by each with
-  > `npm install --package-lock-only` (`src/test/resources/fixtures/npm-flags`). On 10
+  > `npm install --package-lock-only`. On 10
   > corpus locks, `npm ci` accepts lockgraph's same-format round trip, whose four
   > per-copy fields equal the input at every install path.
 
@@ -596,7 +596,7 @@ Key interactions worth stating once:
   flags from the tree and installs the same set either way.
 
   > **Measured** · npm 8.19.4, 11.21.3 · 2026-12-13 · the
-  > `src/test/resources/fixtures/npm-flags` project: npm 8 installs 14 packages
+  > same kind of project, with one bundling and two optional dependencies: npm 8 installs 14 packages
   > instead of 8 (`chalk`, `debug`, `ansi-styles`, `color-convert`, `color-name` and
   > `ms@2.1.2` added); npm 11 installs 8 in both cases.
 

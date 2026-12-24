@@ -66,6 +66,9 @@ deltas are below.
   [§2](#2-linking--layout). The resolved graph is the same set of
   `name@version` instances regardless of `--linker`; only the physical
   placement changes.
+- **bun recomputes the hoisted tree on every lock write.** It does not keep the
+  version that held the top level before: the first one visited breadth-first
+  takes it. See [bun-text Quirks](../formats/bun-text.md#quirks) for the rules.
 
 ### Workspaces
 

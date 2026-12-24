@@ -24,6 +24,16 @@
 // §D optimize: prune unreachable from `graph.roots()` BFS.
 
 import { oneEdgePerName } from './_one-edge-per-name.ts'
+import { withStatePropagation, type StatePropagation } from './_state-propagation.ts'
+import {
+  findUp,
+  hoistPackages,
+  layoutPackages,
+  packagesKeySegments,
+  type BunLayoutInput,
+  type BunSlots,
+} from './_bun-layout.ts'
+import { platformListOf, type PlatformKey } from './_bun-platform.ts'
 import {
   GraphError,
   nameOf,
@@ -39,7 +49,13 @@ import {
   type TarballPayload,
 } from '../graph.ts'
 import { LockfileError } from '../api/errors.ts'
-import { parseSri, emitSriForRegistry, isEmptyIntegrity, unparseableSriMembers } from '../recipe/integrity.ts'
+import {
+  parseSri,
+  emitSriForBun,
+  isEmptyIntegrity,
+  unparseableSriMembers,
+  type Integrity,
+} from '../recipe/integrity.ts'
 import {
   emitDropped as patchEmitDropped,
   emitDropped as recipeEmitDropped,
@@ -167,6 +183,8 @@ interface BunTextNodeSidecar {
   packagesKey?: string
   registrySlot?: string
   registryResolution?: ResolutionCanonical
+  /** The integrity the graph took from this package's first entry. */
+  integrity?: Integrity
 }
 
 interface BunTextWorkspaceSidecar {
@@ -234,6 +252,16 @@ interface BunTextSidecar {
    *  that collapse onto one Graph NodeId while resolving dependencies
    *  differently for each consumer. */
   nativePackages?: Record<string, unknown[]>
+  /** Each `packages` key and the package it holds, followed through mutations. */
+  slots: BunSlots
+  /** The graph as parsed, from which `hoisted` is computed at the first mutation. */
+  parsedGraph?: Graph
+  /** The keys bun gives the graph as parsed, followed through mutations. */
+  hoisted?: BunSlots
+  /** `<consumer NodeId>|<name>` of every dependency that ships inside its consumer. */
+  bundled: ReadonlySet<string>
+  /** `<consumer NodeId>|<name>` of every declared peer -> the package it resolved to. */
+  lockedPeers: ReadonlyMap<string, string>
   /** True only while the graph is exactly the graph produced by parse. */
   exactPackageReplay?: boolean
   rootId?: string
@@ -283,6 +311,13 @@ export function adapterStateSubjects(graph: Graph): readonly string[] {
 
 function rememberSidecar(graph: Graph, sidecar: BunTextSidecar): void {
   sidecarByGraph.set(graph, sidecar)
+}
+
+// Every graph a mutation returns keeps the sidecar, pruned to that graph's
+// nodes, so a `modify` edit leaves strict output able to replay the lock.
+const BUN_STATE_PROPAGATION: StatePropagation<BunTextSidecar> = {
+  remember: rememberSidecar,
+  carry: (sidecar, result) => pruneSidecar(sidecar, result.graph),
 }
 
 export function rebindAdapterState(
@@ -544,6 +579,9 @@ function sealBunGraph(context: BunTextParseContext, fidelity: BunTextFidelity): 
     const graph = context.builder.seal()
     const sidecar: BunTextSidecar = {
       nativePackages: context.packages,
+      slots: new Map([...context.entriesByKey].map(([key, entry]) => [key, entry.id])),
+      parsedGraph: graph,
+      ...bundledAndPeers(context),
       exactPackageReplay: true,
       rootId: context.rootId,
       rootManifest: context.rootManifest,
@@ -553,8 +591,7 @@ function sealBunGraph(context: BunTextParseContext, fidelity: BunTextFidelity): 
       peerDeclarations: context.peerDeclarations,
       ...fidelity,
     }
-    rememberSidecar(graph, sidecar)
-    return graph
+    return withStatePropagation(graph, sidecar, BUN_STATE_PROPAGATION)
   } catch (error) {
     if (error instanceof GraphError) {
       throw new LockfileError({
@@ -564,6 +601,31 @@ function sealBunGraph(context: BunTextParseContext, fidelity: BunTextFidelity): 
     }
     throw error
   }
+}
+
+function bundledAndPeers(context: BunTextParseContext): Pick<BunTextSidecar, 'bundled' | 'lockedPeers'> {
+  const bundled = new Set<string>()
+  const lockedPeers = new Map<string, string>()
+  const lockPeers = (id: string, key: string, peers: Record<string, string> | undefined): void => {
+    for (const name of Object.keys(peers ?? {})) {
+      const target = findUp(context.entriesByKey, key, name)
+      if (target !== undefined && !lockedPeers.has(`${id}|${name}`)) lockedPeers.set(`${id}|${name}`, target.id)
+    }
+  }
+  for (const [path, { manifest }] of context.workspaceSidecar) {
+    const id = context.workspaceByPath.get(path)
+    if (id === undefined) continue
+    lockPeers(id, path === '' ? '' : context.nodeSidecar.get(id)?.packagesKey ?? manifest.name ?? '', manifest.peerDependencies)
+  }
+  for (const [key, { id, inner }] of context.entriesByKey) {
+    lockPeers(id, key, inner?.peerDependencies)
+    if (inner?.bundled !== true) continue
+    const segments = packagesKeySegments(key)
+    const name = segments.pop()
+    const consumer = context.entriesByKey.get(segments.join('/'))
+    if (consumer !== undefined) bundled.add(`${consumer.id}|${name}`)
+  }
+  return { bundled, lockedPeers }
 }
 
 function captureBunFidelity(lf: BunTextLockfile): BunTextFidelity {
@@ -808,8 +870,18 @@ function registerRegularPackageEntry(
   context.nodeSidecar.set(nodeId, { inner, packagesKey,
     ...(typeof raw[1] === 'string' ? { registrySlot: raw[1] } : {}),
     ...(resolution === undefined ? {} : { registryResolution: resolution }),
+    integrity: context.nodeSidecar.has(nodeId)
+      ? context.nodeSidecar.get(nodeId)!.integrity
+      : readIntegritySlot(integrity),
   })
   context.entriesByKey.set(packagesKey, { id: nodeId, inner, integrity })
+}
+
+// The graph's form of an integrity slot: `undefined` when nothing in it is a hash.
+function readIntegritySlot(slot: unknown): Integrity | undefined {
+  if (typeof slot !== 'string') return undefined
+  const parsed = parseSri(slot, 'sri')
+  return isEmptyIntegrity(parsed) ? undefined : parsed
 }
 
 function isSriString(value: unknown): value is string {
@@ -892,11 +964,16 @@ export function stringify(
   // (4-elem tuples), both sorted alphabetically by emit key.
   const replayNativePackages = sidecar?.exactPackageReplay === true
     && sidecar.nativePackages !== undefined
+  // After a mutation the lock's own entries are still the starting point: only
+  // what the edit changed is written anew.
+  const replayEditedPackages = !replayNativePackages && sidecar?.nativePackages !== undefined
   const packagesBlock: Record<string, unknown[]> = replayNativePackages
     ? { ...sidecar.nativePackages! }
-    : {}
+    : replayEditedPackages
+      ? editedPackagesBlock(graph, rootNode, sidecar, generation, options.sourceFormat)
+      : {}
   for (const member of [...memberNodes].sort((a, b) => cmpStr(a.name, b.name))) {
-    if (!replayNativePackages) {
+    if (!replayNativePackages && !replayEditedPackages) {
       packagesBlock[member.name] = [`${member.name}@workspace:${member.workspacePath}`]
     }
   }
@@ -919,7 +996,8 @@ export function stringify(
     reportPatchDrop(node, warnedPatches, emitDiagnostic)
     reportPeerVirt(node, warnedPeerVirt, emitDiagnostic)
     reportResolutionDrop(graph, node, warnedResolutions, emitDiagnostic)
-    if (replayNativePackages) continue
+    if (replayNativePackages || replayEditedPackages) continue
+    reportBundledDrop(graph, node, emitDiagnostic)
 
     const nameVersion = `${node.name}@${node.version}`
     if (emittedNameVersion.has(nameVersion)) {
@@ -932,12 +1010,11 @@ export function stringify(
     }
     emittedNameVersion.add(nameVersion)
 
-    const inner = buildInnerBlock(graph, node, sidecar)
-    const tarballSrc = graph.tarballOf(node.id)
-    const integrity = emitSriForRegistry(tarballSrc?.integrity, tarballSrc?.nativeResolution) ?? ''
-    const key = chooseNodeEmitKey(graph, node, sidecar, packagesBlock)
-    packagesBlock[key] = [`${node.name}@${node.version}`, registrySlotForNode(graph, node, options.sourceFormat), inner, integrity]
+    packagesBlock[chooseNodeEmitKey(graph, node, sidecar, packagesBlock)]
+      = newPackageEntry(graph, node, sidecar, generation, options.sourceFormat)
   }
+
+  if (!replayNativePackages) dropUnmetPeers(packagesBlock, sidecar?.nativePackages, emitDiagnostic)
 
   // Top-level fidelity blocks (spec/formats/bun-text.md). Key
   // order mirrors bun's emit: workspaces, overrides, packages, then the
@@ -982,6 +1059,277 @@ export function stringify(
   const merged = mergeUnknownTopLevel(out, sidecar?.unknownTopLevel)
   const json = renderJsonc(merged)
   return options.lineEnding === 'crlf' ? json.replace(/\n/g, '\r\n') : json
+}
+
+// The `packages` block of a lock that was parsed and then edited.
+function editedPackagesBlock(
+  graph: Graph,
+  rootNode: Node | undefined,
+  sidecar: BunTextSidecar,
+  generation: BunTextGeneration,
+  sourceFormat: string | undefined,
+): Record<string, unknown[]> {
+  const input = layoutInput(graph, rootNode?.id, sidecar)
+  const layout = layoutPackages(sidecar.slots, sidecar.hoisted ?? sidecar.slots, input)
+  const block: Record<string, unknown[]> = {}
+  for (const [key, id] of layout) {
+    const node = graph.getNode(id)!
+    // A package that moved takes the entry it had, since only its key changed.
+    const source = sidecar.slots.get(key) === id ? key : sidecar.nodes.get(id)?.packagesKey
+    const native = source === undefined ? undefined : sidecar.nativePackages?.[source]
+    const entry = native === undefined
+      ? newPackageEntry(graph, node, sidecar, generation, sourceFormat)
+      : editedPackageEntry(graph, node, sidecar, native, generation, sourceFormat)
+    const segments = packagesKeySegments(key)
+    const name = segments.pop()!
+    const consumer = layout.get(segments.join('/'))
+    block[key] = source === key
+      ? entry
+      : withBundledMark(entry, consumer !== undefined && input.isBundled(consumer, name))
+  }
+  return block
+}
+
+function layoutInput(graph: Graph, rootId: string | undefined, sidecar: BunTextSidecar): BunLayoutInput {
+  const peersById = new Map<string, Map<string, string>>()
+  for (const [key, range] of sidecar.peerDeclarations) {
+    const bar = key.indexOf('|')
+    const id = key.slice(0, bar)
+    const peers = peersById.get(id) ?? new Map<string, string>()
+    peersById.set(id, peers.set(key.slice(bar + 1), range))
+  }
+  return {
+    graph,
+    rootId,
+    memberKey: member => sidecar.nodes.get(member.id)?.packagesKey ?? member.name,
+    declaredPeers: id => peersById.get(id)
+      ?? new Map(Object.entries(manifestPeersOf(graph.tarballOf(id)))),
+    lockedPeer: (id, name) => sidecar.lockedPeers.get(`${id}|${name}`),
+    isBundled: (id, name) => sidecar.bundled.has(`${id}|${name}`)
+      || graph.tarballOf(id)?.bundledDependencies?.includes(name) === true,
+  }
+}
+
+function newPackageEntry(
+  graph: Graph,
+  node: Node,
+  sidecar: BunTextSidecar | undefined,
+  generation: BunTextGeneration,
+  sourceFormat: string | undefined,
+): unknown[] {
+  if (node.workspacePath !== undefined) return [`${node.name}@workspace:${node.workspacePath}`]
+  const payload = graph.tarballOf(node.id)
+  return [
+    `${node.name}@${node.version}`,
+    registrySlotForNode(graph, node, sourceFormat),
+    withManifestFields(buildInnerBlock(graph, node, sidecar), payload, generation),
+    emitSriForBun(payload?.integrity, payload?.nativeResolution) ?? '',
+  ]
+}
+
+// The entry the lock had, with only the slots the graph now disagrees with
+// replaced. Everything the graph does not model (`optionalPeers`, `bundled`, an
+// integrity that parses to no hash) stays as bun wrote it.
+function editedPackageEntry(
+  graph: Graph,
+  node: Node,
+  sidecar: BunTextSidecar,
+  native: readonly unknown[],
+  generation: BunTextGeneration,
+  sourceFormat: string | undefined,
+): unknown[] {
+  if (node.workspacePath !== undefined) return [...native]
+  const entry = [...native]
+  const payload = graph.tarballOf(node.id)
+  if (typeof native[1] === 'string'
+    && !sameResolution(payload?.resolution, sidecar.nodes.get(node.id)?.registryResolution)) {
+    entry[1] = registrySlotForNode(graph, node, sourceFormat)
+  }
+  const innerIndex = native.findIndex(slot => slot !== null && typeof slot === 'object' && !Array.isArray(slot))
+  if (innerIndex >= 0) {
+    const inner = withCurrentDependencies(native[innerIndex] as BunTextInner, buildInnerBlock(graph, node, sidecar))
+    entry[innerIndex] = withCurrentManifest(inner, payload, generation)
+  }
+  if (native.length >= 4 && !sameIntegrity(payload?.integrity, sidecar.nodes.get(node.id)?.integrity)) {
+    entry[3] = emitSriForBun(payload?.integrity, payload?.nativeResolution) ?? ''
+  }
+  return entry
+}
+
+// bun writes `bundled` after the dependency blocks and before the platform fields.
+function withBundledMark(entry: unknown[], isBundled: boolean): unknown[] {
+  return entry.map(slot => {
+    if (slot === null || typeof slot !== 'object' || Array.isArray(slot)) return slot
+    const { bundled, ...inner } = slot as BunTextInner
+    if ((bundled === true) === isBundled) return slot
+    const isDeclaration = ([key]: [string, unknown]): boolean => /dependencies$|^optionalPeers$/i.test(key)
+    const fields = Object.entries(inner)
+    return Object.fromEntries([
+      ...fields.filter(isDeclaration),
+      ...(isBundled ? [['bundled', true] as [string, unknown]] : []),
+      ...fields.filter(field => !isDeclaration(field)),
+    ])
+  })
+}
+
+// bun refuses a whole lock when it finds no entry for a required peer. A peer that
+// has none is left out and named, unless the lock already read that way.
+function dropUnmetPeers(
+  packages: Record<string, unknown[]>,
+  native: Record<string, unknown[]> | undefined,
+  emitDiagnostic: (diagnostic: Diagnostic) => void,
+): void {
+  const entries = new Map(Object.entries(packages))
+  const nativeEntries = new Map(Object.entries(native ?? {}))
+  for (const [key, entry] of entries) {
+    const index = entry.findIndex(slot => slot !== null && typeof slot === 'object' && !Array.isArray(slot))
+    const inner = entry[index] as BunTextInner | undefined
+    const optional = Array.isArray(inner?.optionalPeers) ? inner.optionalPeers : []
+    const wasUnmet = (name: string): boolean =>
+      nativePeersOf(nativeEntries.get(key), entry[0])?.[name] !== undefined
+        && findUp(nativeEntries, key, name) === undefined
+    const unmet = Object.keys(inner?.peerDependencies ?? {}).filter(name =>
+      !optional.includes(name) && findUp(entries, key, name) === undefined && !wasUnmet(name))
+    if (inner === undefined || unmet.length === 0) continue
+    const declared = inner.peerDependencies!
+    const kept = Object.entries(declared).filter(([name]) => !unmet.includes(name))
+    const { peerDependencies: _, ...withoutPeers } = inner
+    const edited = [...entry]
+    edited[index] = kept.length === 0 ? withoutPeers : { ...inner, peerDependencies: Object.fromEntries(kept) }
+    packages[key] = edited
+    for (const name of unmet) {
+      emitDiagnostic({
+        code: 'BUN_TEXT_PEER_DROPPED',
+        severity: 'warning',
+        subject: String(entry[0]),
+        message: `${String(entry[0])} requires the peer ${name}@${declared[name]}, which the lock does not install; `
+          + 'bun refuses a lock that names it, so it is left out',
+        data: { peer: name, range: declared[name]!, feature: 'unmet-peer' },
+      })
+    }
+  }
+}
+
+function nativePeersOf(native: readonly unknown[] | undefined, id: unknown): Record<string, string> | undefined {
+  if (native?.[0] !== id) return undefined
+  const inner = native?.find(slot => slot !== null && typeof slot === 'object' && !Array.isArray(slot))
+  return (inner as BunTextInner | undefined)?.peerDependencies
+}
+
+function sameResolution(a: ResolutionCanonical | undefined, b: ResolutionCanonical | undefined): boolean {
+  if (a?.type === 'tarball' && b?.type === 'tarball') return a.url === b.url
+  return a?.type === b?.type
+}
+
+function sameIntegrity(a: Integrity | undefined, b: Integrity | undefined): boolean {
+  const spell = (integrity: Integrity | undefined): string =>
+    (integrity?.hashes ?? []).map(hash => `${hash.algorithm}-${hash.digest}`).sort().join(' ')
+  return spell(a) === spell(b)
+}
+
+const INNER_DEPENDENCY_KEYS = ['dependencies', 'optionalDependencies', 'peerDependencies'] as const
+
+function withCurrentDependencies(native: BunTextInner, current: BunTextInner): BunTextInner {
+  const declared: BunTextInner = {
+    ...native,
+    // A few locks keep a package's `devDependencies`; the graph reads them as `dependencies`.
+    ...(native.devDependencies === undefined
+      ? {}
+      : { dependencies: { ...native.devDependencies, ...native.dependencies } }),
+  }
+  if (INNER_DEPENDENCY_KEYS.every(key => sameRecord(declared[key], current[key]))) return native
+  const rest = Object.entries(native)
+    .filter(([key]) => key !== 'devDependencies' && !(INNER_DEPENDENCY_KEYS as readonly string[]).includes(key))
+  return {
+    ...Object.fromEntries(INNER_DEPENDENCY_KEYS.flatMap(key => current[key] === undefined ? [] : [[key, current[key]]])),
+    ...Object.fromEntries(rest),
+  }
+}
+
+// A manifest fact the graph states and the entry does not, such as an `os` list a
+// mutation sets. A fact the graph lacks says nothing: parse keeps none of these on it.
+function withCurrentManifest(
+  native: BunTextInner,
+  payload: TarballPayload | undefined,
+  generation: BunTextGeneration,
+): BunTextInner {
+  const stated = withManifestFields({}, payload, generation)
+  const changed = Object.entries(stated).filter(([key, value]) => !sameManifestField(native[key], value))
+  if (changed.length === 0) return native
+  const next: BunTextInner = { ...native, ...Object.fromEntries(changed) }
+  const rank = (key: string): number => {
+    const index = ENTRY_FIELD_ORDER.indexOf(key)
+    return index < 0 ? ENTRY_FIELD_ORDER.length : index
+  }
+  return Object.fromEntries(Object.entries(next).sort(([a], [b]) => rank(a) - rank(b)))
+}
+
+const ENTRY_FIELD_ORDER = [
+  'dependencies', 'optionalDependencies', 'peerDependencies', 'optionalPeers',
+  'bundled', 'os', 'cpu', 'libc', 'hasInstallScript', 'bin',
+]
+
+// Lists are sets, and bun writes a lone `bin` as the string the manifest had.
+function sameManifestField(native: unknown, stated: unknown): boolean {
+  if (typeof native === 'string' && stated !== null && typeof stated === 'object' && !Array.isArray(stated)) {
+    const files = Object.values(stated)
+    return files.length === 1 && files[0] === native
+  }
+  if (Array.isArray(native) && Array.isArray(stated)) {
+    return native.length === stated.length && native.every(item => stated.includes(item))
+  }
+  if (native !== null && typeof native === 'object' && stated !== null && typeof stated === 'object') {
+    return sameRecord(native as Record<string, string>, stated as Record<string, string>)
+  }
+  return native === stated
+}
+
+function sameRecord(a: Record<string, string> = {}, b: Record<string, string> = {}): boolean {
+  const names = Object.keys(a)
+  return names.length === Object.keys(b).length && names.every(name => a[name] === b[name])
+}
+
+function optionalPeersOf(payload: TarballPayload | undefined): string[] {
+  return Object.entries(payload?.peerDependenciesMeta ?? {})
+    .filter(([, meta]) => meta.optional === true)
+    .map(([name]) => name)
+    .sort(cmpStr)
+}
+
+// bun gives a peer that only `peerDependenciesMeta` names the range `*`.
+function manifestPeersOf(payload: TarballPayload | undefined): Record<string, string> {
+  return {
+    ...Object.fromEntries(optionalPeersOf(payload).map(name => [name, '*'])),
+    ...payload?.peerDependencies,
+  }
+}
+
+// The fields bun copies from a registry manifest, in the order it writes them.
+function withManifestFields(
+  dependencies: BunTextInner,
+  payload: TarballPayload | undefined,
+  generation: BunTextGeneration,
+): BunTextInner {
+  if (payload === undefined) return dependencies
+  const { bin: stashedBin, ...inner } = dependencies
+  const optionalPeers = optionalPeersOf(payload)
+  const peers = { ...inner.peerDependencies, ...manifestPeersOf(payload) }
+  if (Object.keys(peers).length > 0) inner.peerDependencies = sortRecord(peers)
+  if (optionalPeers.length > 0) inner.optionalPeers = optionalPeers
+  const platform = (key: PlatformKey): void => {
+    const value = platformListOf(key, payload[key])
+    if (value !== undefined) inner[key] = value
+  }
+  platform('os')
+  platform('cpu')
+  // bun 1.3 writes neither of these.
+  if (generation.lockfileVersion === 2) {
+    platform('libc')
+    if (payload.hasInstallScript === true) inner.hasInstallScript = true
+  }
+  const bin = payload.bin ?? stashedBin
+  if (bin !== undefined && Object.keys(bin).length > 0) inner.bin = bin
+  return inner
 }
 
 function registrySlotForNode(graph: Graph, node: Node, sourceFormat?: string): string {
@@ -1371,19 +1719,6 @@ function parseWorkspaceRef(token: string): { name: string; path: string } | unde
   const path = token.slice(idx + '@workspace:'.length)
   if (name.length === 0 || path.length === 0) return undefined
   return { name, path }
-}
-
-// A `packages` key is the package's install directory: `a/b` is
-// node_modules/a/node_modules/b, and `ws/b` is node_modules/b inside the
-// workspace keyed `ws`. A scoped name (`@foo/bar`) is one segment of two parts.
-function packagesKeySegments(key: string): string[] {
-  const parts = key === '' ? [] : key.split('/')
-  const segments: string[] = []
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i] as string
-    segments.push(part.startsWith('@') && i + 1 < parts.length ? `${part}/${parts[++i] as string}` : part)
-  }
-  return segments
 }
 
 // Index entries by the key they are installed under: parent key -> package
@@ -1916,6 +2251,20 @@ function reportResolutionDrop(
   )
 }
 
+// This path places packages without bun's own tree, so it cannot say where a
+// bundled one sits.
+function reportBundledDrop(graph: Graph, node: Node, emitDiagnostic: (diagnostic: Diagnostic) => void): void {
+  const bundled = graph.tarballOf(node.id)?.bundledDependencies ?? []
+  if (bundled.length === 0) return
+  emitDiagnostic({
+    code: 'RECIPE_FEATURE_DROPPED',
+    severity: 'warning',
+    subject: node.id,
+    message: `bun-text output converted from another format does not mark what ${node.id} bundles: ${bundled.join(', ')}`,
+    data: { feature: 'metadata:bundled-dependencies' },
+  })
+}
+
 function reportPeerVirt(
   node: Node,
   warned: Set<string>,
@@ -1971,15 +2320,34 @@ function pruneSidecar(sidecar: BunTextSidecar, graph: Graph): BunTextSidecar {
     const id = follow(nodeId)
     if (id !== undefined) workspaceByPath.set(path, id)
   }
-  const peerDeclarations = new Map<string, string>()
-  for (const [key, range] of sidecar.peerDeclarations) {
+  // `<NodeId>|<name>` under the consumer's current id, `undefined` once it is gone.
+  const followKey = (key: string): string | undefined => {
     const bar = key.indexOf('|')
     const id = bar < 0 ? undefined : follow(key.slice(0, bar))
-    if (id !== undefined) peerDeclarations.set(`${id}${key.slice(bar)}`, range)
+    return id === undefined ? undefined : `${id}${key.slice(bar)}`
   }
+  const peerDeclarations = new Map<string, string>()
+  for (const [key, range] of sidecar.peerDeclarations) {
+    const current = followKey(key)
+    if (current !== undefined) peerDeclarations.set(current, range)
+  }
+  const lockedPeers = new Map<string, string>()
+  for (const [key, target] of sidecar.lockedPeers) {
+    const [consumer, provider] = [followKey(key), follow(target)]
+    if (consumer !== undefined && provider !== undefined) lockedPeers.set(consumer, provider)
+  }
+  const followSlots = (slots: BunSlots): BunSlots =>
+    new Map([...slots].map(([key, id]) => [key, id === undefined ? undefined : follow(id)]))
+  const hoisted = sidecar.hoisted ?? (sidecar.parsedGraph === undefined
+    ? undefined
+    : hoistPackages(layoutInput(sidecar.parsedGraph, sidecar.rootId, sidecar)))
   return {
     configVersion: sidecar.configVersion,
     nativePackages: sidecar.nativePackages,
+    slots: followSlots(sidecar.slots),
+    ...(hoisted === undefined ? {} : { hoisted: followSlots(hoisted) }),
+    bundled: new Set([...sidecar.bundled].flatMap(key => followKey(key) ?? [])),
+    lockedPeers,
     exactPackageReplay: false,
     rootId: sidecar.rootId === undefined ? undefined : follow(sidecar.rootId),
     rootManifest: sidecar.rootManifest,

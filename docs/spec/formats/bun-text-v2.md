@@ -8,7 +8,9 @@ The second bun lockfile generation. **The schema is identical to
 [`bun-text`](./bun-text.md)** — measured against bun 1.3.14 and 1.4.0 on a project
 exercising workspaces, an alias, `overrides`, optional and peer dependencies with
 `peerDependenciesMeta`, `trustedDependencies` and the `workspace:` protocol, the two
-emit byte-identical locks apart from the `lockfileVersion` integer.
+emit byte-identical locks apart from the `lockfileVersion` integer. A package entry
+can carry two more fields in bun 1.4, `libc` and `hasInstallScript`; see
+[bun-text Quirks](./bun-text.md#quirks).
 
 ## Why it is a separate format id
 

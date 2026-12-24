@@ -538,24 +538,29 @@ describe('strict projection gate', () => {
     }
   })
 
-  it('strict-passes the bun native control before refusing minted storage metadata', () => {
+  it('writes metadata a mutation sets on a package the bun lock already had', () => {
     const control = parse('bun-text', fixture('bun-text.lock'))
     expect(() => stringify('bun-text', control)).not.toThrow()
 
-    const withMetadata = addMetadataToNativeControl('bun-text', control, {
+    const output = stringify('bun-text', addMetadataToNativeControl('bun-text', control, {
       os: ['linux'],
       cpu: ['x64'],
       bin: { lodash: 'cli.js' },
+    }))
+    expect(output).toContain('{ "os": "linux", "cpu": "x64", "bin": { "lodash": "cli.js" } }')
+  })
+
+  it('refuses a peer that a mutation adds and the bun lock does not install', () => {
+    const control = parse('bun-text', fixture('bun-text.lock'))
+    const error = caught('bun-text', addMetadataToNativeControl('bun-text', control, {
       peerDependencies: { peer: '^1.0.0' },
-    })
-    const error = caught('bun-text', withMetadata)
+    }))
     expect(error.code).toBe('IRREDUCIBLE_LOSS')
     expect(error.losses).toContainEqual(expect.objectContaining({
       class: 'inherent-meaningful',
-      feature: 'completeness-output-graph-mismatch',
-      diagnostic: expect.objectContaining({ code: 'COMPLETENESS_OUTPUT_GRAPH_MISMATCH' }),
+      feature: 'unmet-peer',
+      diagnostic: expect.objectContaining({ code: 'BUN_TEXT_PEER_DROPPED' }),
     }))
-    expect(error.losses?.some(loss => loss.feature.startsWith('metadata:'))).toBe(false)
   })
 
   it.each([
@@ -601,7 +606,6 @@ describe('strict projection gate', () => {
     'pnpm-v5',
     'pnpm-v6',
     'pnpm-v9',
-    'bun-text',
   ] as const)('%s rejects a held metadata fact its emitter cannot carry', format => {
     const error = caught(format, metadataGraph())
     expect(error.code).toBe('IRREDUCIBLE_LOSS')
