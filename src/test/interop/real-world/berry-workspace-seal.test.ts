@@ -13,7 +13,7 @@ import { parse, stringify } from '../../../main/ts/index.ts'
 // dependent — so it lives here (not the auto-scanned `real-world/` corpus).
 const here = dirname(fileURLToPath(import.meta.url))
 const berryLock = readFileSync(
-  resolve(here, '../../resources/fixtures/seal/yarnpkg-berry-v7-a66e5285/yarn.lock'), 'utf8')
+  resolve(here, '../../vendor/fixtures/seal/yarnpkg-berry-v7-a66e5285/yarn.lock'), 'utf8')
 
 describe('real-world berry workspace seal (yarn-audit-fix #4)', () => {
   it('parses berry monorepo lock where a portal: package depends on the root via workspace:^', () => {

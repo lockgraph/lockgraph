@@ -6,7 +6,7 @@ import { parse, stringify, SymlParseError, type SymlMap } from '../../main/ts/fo
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (rel: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', rel), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', rel), 'utf8')
 
 describe('SYML — synthetic', () => {
   it('empty input → empty map', () => {

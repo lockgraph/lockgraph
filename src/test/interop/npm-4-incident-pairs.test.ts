@@ -37,13 +37,13 @@ const incidentContracts = CONTRACTS.filter(contract =>
 runIntraFamily('interop: npm-4 incident pairs', incidentContracts)
 
 const npm4MatrixFixture = (): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles/simple/npm-4.lock'), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles/simple/npm-4.lock'), 'utf8')
 
 function npm4NativeFixture(name: 'patch' | 'npm-extension'): {
   source: string
   workspaceRoot: string
 } {
-  const workspaceRoot = resolve(here, '../resources/fixtures/npm-v4', name)
+  const workspaceRoot = resolve(here, '../vendor/fixtures/npm-v4', name)
   return {
     source: readFileSync(resolve(workspaceRoot, 'package-lock.json'), 'utf8'),
     workspaceRoot,

@@ -101,7 +101,7 @@ const count = (check, format, outcome) => {
   tally.set(key, (tally.get(key) ?? 0) + 1)
 }
 
-const sources = fixtures ? { fixtures: 'src/test/resources/fixtures' } : CORPORA
+const sources = fixtures ? { fixtures: 'src/test/vendor/fixtures' } : CORPORA
 for (const [corpus, dir] of Object.entries(sources)) {
   if (only !== undefined && only !== corpus) continue
   let files

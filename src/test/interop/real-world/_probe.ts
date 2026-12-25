@@ -9,7 +9,7 @@ import type { FormatId } from '../_types.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-export const REAL_WORLD_FIXTURES_ROOT = resolve(here, '../../resources/fixtures/real-world')
+export const REAL_WORLD_FIXTURES_ROOT = resolve(here, '../../vendor/fixtures/real-world')
 
 export const ALL_FORMATS: FormatId[] = [
   'yarn-berry-v4',

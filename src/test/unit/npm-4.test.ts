@@ -22,7 +22,7 @@ import {
 import { hashAndNormalizeBytes } from '../../main/ts/recipe/patch.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const fixtureRoot = resolve(here, '../resources/fixtures')
+const fixtureRoot = resolve(here, '../vendor/fixtures')
 const simpleV4Path = resolve(fixtureRoot, 'lockfiles/simple/npm-4.lock')
 const patchProject = resolve(fixtureRoot, 'npm-v4/patch')
 const patchLockPath = resolve(patchProject, 'package-lock.json')

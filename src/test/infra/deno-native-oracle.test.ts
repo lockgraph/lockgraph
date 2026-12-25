@@ -52,7 +52,7 @@ const oracles: readonly DenoOracle[] = [
   },
 ]
 
-const fixtureRoot = resolve('src/test/resources/fixtures/lockfiles/simple')
+const fixtureRoot = resolve('src/test/vendor/fixtures/lockfiles/simple')
 
 function tamperNpmIntegrity(lockfile: string): string {
   const tampered = lockfile.replace(

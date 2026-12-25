@@ -281,7 +281,7 @@ describe('package metadata completeness', () => {
 
   it('makes a fully evidenced npm project conversion satisfiable', () => {
     const input = readFileSync(resolve(
-      'src/test/resources/fixtures/lockfiles/simple/npm-3.lock',
+      'src/test/vendor/fixtures/lockfiles/simple/npm-3.lock',
     ), 'utf8')
     const graph = parse('npm-3', input)
     let evidence = withEvidence(evidenceOf(graph), {

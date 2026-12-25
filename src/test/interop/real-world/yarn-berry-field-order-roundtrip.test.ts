@@ -1,6 +1,6 @@
 // Oracle for #117 (yarn-berry entry field-order).
 //
-// Real-world yarn.lock files in src/test/resources/fixtures/real-world/** ARE
+// Real-world yarn.lock files in src/test/vendor/fixtures/real-world/** ARE
 // genuine `yarn install` output — i.e. ground truth for yarn's exact on-disk
 // byte layout, including the per-entry field ORDER. This test asserts, for every
 // real-world berry lock, that the per-entry field-key SEQUENCE emitted by

@@ -28,7 +28,7 @@ import { parse, stringify } from '../../../main/ts/index.ts'
 import type { Graph, Manifest } from '../../../main/ts/graph.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const fixtureDir = resolve(here, '../../resources/fixtures/real-world/backstage-backstage-master-b55138e')
+const fixtureDir = resolve(here, '../../vendor/fixtures/real-world/backstage-backstage-master-b55138e')
 const lock = readFileSync(resolve(fixtureDir, 'yarn.lock'), 'utf8')
 const rootPkg = JSON.parse(readFileSync(resolve(fixtureDir, 'package.json'), 'utf8')) as {
   resolutions?: Record<string, string>

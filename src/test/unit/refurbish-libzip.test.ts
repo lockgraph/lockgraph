@@ -16,7 +16,7 @@ import { emitBerryChecksum, emptyIntegrity, mergeIntegrity } from '../../main/ts
 import { graphOf, addPackage } from './_modify-test-utils.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const tgz = (rel: string): Buffer => readFileSync(resolve(here, '../resources/fixtures/tarballs', rel))
+const tgz = (rel: string): Buffer => readFileSync(resolve(here, '../vendor/fixtures/tarballs', rel))
 const sourceOf = (map: Record<string, Buffer>): TarballSource => ({
   // eslint-disable-next-line @typescript-eslint/require-await
   async tarball(name: string, version: string): Promise<Uint8Array | undefined> { return map[`${name}@${version}`] },

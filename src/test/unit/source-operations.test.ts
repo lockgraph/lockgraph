@@ -5,11 +5,11 @@ import { assertSource, overrideSource } from '../../main/ts/source/operations.ts
 import { scanSourceEntries } from '../../main/ts/source/scanners.ts'
 
 function fixture(name: string): string {
-  return readFileSync(new URL(`../resources/fixtures/source-override/${name}`, import.meta.url), 'utf8')
+  return readFileSync(new URL(`../vendor/fixtures/source-override/${name}`, import.meta.url), 'utf8')
 }
 
 function lockfileFixture(name: string): string {
-  return readFileSync(new URL(`../resources/fixtures/lockfiles/${name}`, import.meta.url), 'utf8')
+  return readFileSync(new URL(`../vendor/fixtures/lockfiles/${name}`, import.meta.url), 'utf8')
 }
 
 describe('source locator operations', () => {

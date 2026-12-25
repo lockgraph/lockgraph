@@ -15,7 +15,7 @@ import { convert, parse, stringify, type Diagnostic as PublicDiagnostic, type Fo
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (rel: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', rel), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', rel), 'utf8')
 
 // ms@2.1.3 real digests.
 const MS_NPM_SRI  = 'sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=='
@@ -314,7 +314,7 @@ describe('unparseable integrity — where it is carried', () => {
 describe('npm-1 bundled copies — no integrity is invented', () => {
   // npm 6 writes a bundled copy with no integrity: its bytes come inside the
   // parent's tarball. Fixture: one package with a bundled copy and a regular one.
-  const bundled = (name: string): string => readFileSync(resolve(here, '../resources/fixtures/integrity/npm-bundled', name), 'utf8')
+  const bundled = (name: string): string => readFileSync(resolve(here, '../vendor/fixtures/integrity/npm-bundled', name), 'utf8')
   const integrityByPath = (lock: string): Map<string, string | undefined> => {
     const out = new Map<string, string | undefined>()
     const walk = (deps: Record<string, { integrity?: string, dependencies?: unknown }> | undefined, prefix: string): void => {

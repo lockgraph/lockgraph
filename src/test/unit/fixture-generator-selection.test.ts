@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const generator = resolve('src/test/resources/fixtures/_gen.mjs')
+const generator = resolve('src/test/vendor/fixtures/_gen.mjs')
 
 function plan (args: string[]) {
   return JSON.parse(execFileSync(process.execPath, [generator, '--plan', ...args], {

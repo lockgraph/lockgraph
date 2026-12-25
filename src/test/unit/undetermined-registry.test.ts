@@ -8,7 +8,7 @@ import type { FormatId } from '../../main/ts/api/format-contract.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (relative: string): string => readFileSync(
-  resolve(here, '../resources/fixtures/lockfiles', relative),
+  resolve(here, '../vendor/fixtures/lockfiles', relative),
   'utf8',
 )
 

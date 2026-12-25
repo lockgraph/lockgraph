@@ -16,7 +16,7 @@ import type { Packument, RegistryAdapter } from '../../main/ts/registry/types.ts
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (relative: string): string => readFileSync(
-  resolve(here, '../resources/fixtures/lockfiles', relative),
+  resolve(here, '../vendor/fixtures/lockfiles', relative),
   'utf8',
 )
 
@@ -646,7 +646,7 @@ describe('normalizeProjectManifest', () => {
   // cypress-io/cypress@1152c0d cli/package.json: a member that only opts out of hoisting.
   const cypressCli = resolve(
     dirname(fileURLToPath(import.meta.url)),
-    '../resources/fixtures/real-world/cypress-io-cypress-develop-1152c0d/cli/package.json',
+    '../vendor/fixtures/real-world/cypress-io-cypress-develop-1152c0d/cli/package.json',
   )
 
   it('accepts a member workspaces object with nohoist and no packages', () => {

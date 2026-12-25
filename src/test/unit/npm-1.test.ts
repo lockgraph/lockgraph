@@ -33,7 +33,7 @@ import { canonicalDigest } from '../../main/ts/recipe/integrity.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (rel: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', rel), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', rel), 'utf8')
 
 // Eight-fixture matrix per acceptance gate.
 const FIXTURES = [
@@ -1403,5 +1403,5 @@ describe('npm-1 — per-copy `requires` and `from`', () => {
 
 const src = {
   npmFlags: (name: string): string =>
-    readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../resources/fixtures/npm-flags', name), 'utf8'),
+    readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../vendor/fixtures/npm-flags', name), 'utf8'),
 }

@@ -20,7 +20,7 @@ import {
   stringify as publicStringify,
 } from '../../main/ts/index.ts'
 
-const LOCKFILES = 'src/test/resources/fixtures/lockfiles/deps-with-scopes'
+const LOCKFILES = 'src/test/vendor/fixtures/lockfiles/deps-with-scopes'
 const pnpmLock = readFileSync(`${LOCKFILES}/pnpm-v9.lock`, 'utf8')
 const npmLock = readFileSync(`${LOCKFILES}/npm-3.lock`, 'utf8')
 

@@ -53,7 +53,7 @@ const FIXTURES = Object.freeze([
     scale: 'small',
     format: 'npm-3',
     targetFormat: 'pnpm-v9',
-    path: 'src/test/resources/fixtures/lockfiles/simple/npm-3.lock',
+    path: 'src/test/vendor/fixtures/lockfiles/simple/npm-3.lock',
   }),
   Object.freeze({
     id: 'npm-large',
@@ -61,7 +61,7 @@ const FIXTURES = Object.freeze([
     scale: 'large',
     format: 'npm-3',
     targetFormat: 'pnpm-v9',
-    path: 'src/test/resources/fixtures/real-world/socketio-socket.io-main-190572d/package-lock.json',
+    path: 'src/test/vendor/fixtures/real-world/socketio-socket.io-main-190572d/package-lock.json',
   }),
   Object.freeze({
     id: 'pnpm-small',
@@ -69,7 +69,7 @@ const FIXTURES = Object.freeze([
     scale: 'small',
     format: 'pnpm-v9',
     targetFormat: 'npm-3',
-    path: 'src/test/resources/fixtures/lockfiles/simple/pnpm-v9.lock',
+    path: 'src/test/vendor/fixtures/lockfiles/simple/pnpm-v9.lock',
   }),
   Object.freeze({
     id: 'pnpm-large',
@@ -77,7 +77,7 @@ const FIXTURES = Object.freeze([
     scale: 'large',
     format: 'pnpm-v9',
     targetFormat: 'npm-3',
-    path: 'src/test/resources/fixtures/real-world/angular-angular-main-45e8fb5/pnpm-lock.yaml',
+    path: 'src/test/vendor/fixtures/real-world/angular-angular-main-45e8fb5/pnpm-lock.yaml',
   }),
   Object.freeze({
     id: 'berry-small',
@@ -85,7 +85,7 @@ const FIXTURES = Object.freeze([
     scale: 'small',
     format: 'yarn-berry-v9',
     targetFormat: 'npm-3',
-    path: 'src/test/resources/fixtures/lockfiles/simple/yarn-berry-v9.lock',
+    path: 'src/test/vendor/fixtures/lockfiles/simple/yarn-berry-v9.lock',
   }),
   Object.freeze({
     id: 'berry-large',
@@ -93,7 +93,7 @@ const FIXTURES = Object.freeze([
     scale: 'large',
     format: 'yarn-berry-v8',
     targetFormat: 'npm-3',
-    path: 'src/test/resources/fixtures/real-world/parcel-bundler-parcel-v2-5948485/yarn.lock',
+    path: 'src/test/vendor/fixtures/real-world/parcel-bundler-parcel-v2-5948485/yarn.lock',
   }),
   Object.freeze({
     id: 'lockgraph-small',
@@ -101,7 +101,7 @@ const FIXTURES = Object.freeze([
     scale: 'small',
     format: 'lockgraph',
     targetFormat: 'npm-3',
-    path: 'src/test/resources/fixtures/lockgraph/lodash-yarn-classic.lockgraph',
+    path: 'src/test/vendor/fixtures/lockgraph/lodash-yarn-classic.lockgraph',
   }),
   Object.freeze({
     id: 'lockgraph-large',
@@ -109,7 +109,7 @@ const FIXTURES = Object.freeze([
     scale: 'large',
     format: 'lockgraph',
     targetFormat: 'npm-3',
-    path: 'src/test/resources/fixtures/lockgraph/prettier-yarn-berry-v10.lockgraph',
+    path: 'src/test/vendor/fixtures/lockgraph/prettier-yarn-berry-v10.lockgraph',
   }),
 ])
 

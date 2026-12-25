@@ -8,7 +8,7 @@ import { parse } from '../../main/ts/index.ts'
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = readFileSync(resolve(
   here,
-  '../resources/fixtures/lockfiles/simple/npm-3.lock',
+  '../vendor/fixtures/lockfiles/simple/npm-3.lock',
 ), 'utf8')
 
 describe('canonicalGraphSnapshot', () => {

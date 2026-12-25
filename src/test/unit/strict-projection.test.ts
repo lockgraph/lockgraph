@@ -31,9 +31,9 @@ import { rebindAdapterState as rebindNpmFlatAdapterState } from '../../main/ts/f
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (file: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles/simple', file), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles/simple', file), 'utf8')
 const npm4ExtensionFixture = (): string =>
-  readFileSync(resolve(here, '../resources/fixtures/npm-v4/npm-extension/package-lock.json'), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/npm-v4/npm-extension/package-lock.json'), 'utf8')
 
 /** Producer-authored `yarn install` output for a project whose only dependency
  * is `optionalDependencies: { fsevents: "2.3.3" }` — Yarn 3.6.4 (lock v6) and
@@ -42,7 +42,7 @@ const npm4ExtensionFixture = (): string =>
  * that keeps one. */
 const berryConditionalFixture = (format: 'yarn-berry-v6' | 'yarn-berry-v8'): string =>
   readFileSync(
-    resolve(here, '../resources/fixtures/berry-conditional-checksum', `${format}.lock`),
+    resolve(here, '../vendor/fixtures/berry-conditional-checksum', `${format}.lock`),
     'utf8',
   )
 
@@ -297,7 +297,7 @@ function addBerryIntegrityToNativeControl(
 async function completedBerryIntegrityGraph() {
   const bytes = readFileSync(resolve(
     here,
-    '../resources/fixtures/tarballs/ms-2.1.3.tgz',
+    '../vendor/fixtures/tarballs/ms-2.1.3.tgz',
   ))
   const registryIntegrity: Integrity = {
     hashes: [{
@@ -334,7 +334,7 @@ async function completedBerryIntegrityGraph() {
 async function yafMultiOriginIntegrityGraph() {
   const bytes = readFileSync(resolve(
     here,
-    '../resources/fixtures/tarballs/ms-2.1.3.tgz',
+    '../vendor/fixtures/tarballs/ms-2.1.3.tgz',
   ))
   const sri = `sha512-${Buffer.alloc(64, 7).toString('base64')}`
   const shasum = 'a'.repeat(40)

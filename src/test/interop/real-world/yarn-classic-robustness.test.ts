@@ -21,7 +21,7 @@ import { detect, parse, stringify } from '../../../main/ts/index.ts'
 // genuine value; it previously aborted the whole-file parse.
 const here = dirname(fileURLToPath(import.meta.url))
 const lock = (name: string): string =>
-  readFileSync(resolve(here, '../../resources/fixtures/real-world', name, 'yarn.lock'), 'utf8')
+  readFileSync(resolve(here, '../../vendor/fixtures/real-world', name, 'yarn.lock'), 'utf8')
 
 const CLASSIC = [
   'amedina-agentic-web-labs-4066eb3',       // git+ssh resolved URL
@@ -89,7 +89,7 @@ describe('real-world yarn-classic robustness (yarn-audit-fix sweep)', () => {
     // auto-scanned `real-world/`, which would convert this 255KB berry lock
     // cross-family and slow the suite).
     const content = readFileSync(
-      resolve(here, '../../resources/fixtures/alias/gregros-k8ts-853de0d/yarn.lock'), 'utf8')
+      resolve(here, '../../vendor/fixtures/alias/gregros-k8ts-853de0d/yarn.lock'), 'utf8')
     expect(detect(content)).toMatch(/^yarn-berry/)
 
     const g = parse('yarn-berry-v8', content)
@@ -129,7 +129,7 @@ describe('real-world yarn-classic robustness (yarn-audit-fix sweep)', () => {
   // `real-world/`. Every algorithm of every multi-hash entry must survive.
   it('gatsbyjs-gatsby-1f38c85 multi-hash integrity — every algorithm survives parse + round-trip (F5)', () => {
     const content = readFileSync(
-      resolve(here, '../../resources/fixtures/integrity/gatsbyjs-gatsby-1f38c85-multihash/yarn.lock'), 'utf8')
+      resolve(here, '../../vendor/fixtures/integrity/gatsbyjs-gatsby-1f38c85-multihash/yarn.lock'), 'utf8')
     expect(detect(content)).toBe('yarn-classic')
     const g = parse('yarn-classic', content)
     // The two multi-hash entries each keep BOTH a sha1 and a sha512 (not
@@ -155,7 +155,7 @@ describe('real-world yarn-classic robustness (yarn-audit-fix sweep)', () => {
   // auto-scanned `real-world/`).
   it('isaacs-cliui-8.0.1 cjs-alias trio — each aliased entry is one node by target, round-trips (F6)', () => {
     const content = readFileSync(
-      resolve(here, '../../resources/fixtures/alias/isaacs-cliui-8.0.1-cjs-aliastrio/yarn.lock'), 'utf8')
+      resolve(here, '../../vendor/fixtures/alias/isaacs-cliui-8.0.1-cjs-aliastrio/yarn.lock'), 'utf8')
     expect(detect(content)).toBe('yarn-classic')
     const g = parse('yarn-classic', content)
     // Each alias target is a SINGLE node; no phantom `<alias>@<version>` siblings.
@@ -186,7 +186,7 @@ describe('real-world yarn-classic robustness (yarn-audit-fix sweep)', () => {
   // parses it. Focused `detect/` dir.
   it('yarn-classic-headerless — detect() recovers it via structural fallback, parses + round-trips (D1)', () => {
     const content = readFileSync(
-      resolve(here, '../../resources/fixtures/detect/yarn-classic-headerless/yarn.lock'), 'utf8')
+      resolve(here, '../../vendor/fixtures/detect/yarn-classic-headerless/yarn.lock'), 'utf8')
     expect(content.startsWith('#')).toBe(false) // genuinely header-less
     expect(detect(content)).toBe('yarn-classic')
     const g = parse('yarn-classic', content)
@@ -213,7 +213,7 @@ describe('real-world yarn-classic robustness (yarn-audit-fix sweep)', () => {
 // yarn's `shouldWrapKey(str)` wraps iff: str starts with `true`/`false`, OR str
 // contains one of `: \s \ " , [ ]`, OR str does not begin with an ASCII letter
 // (the last clause is what wraps every `@scope/...` and leading-digit descriptor).
-const realWorldDir = resolve(here, '../../resources/fixtures/real-world')
+const realWorldDir = resolve(here, '../../vendor/fixtures/real-world')
 
 // A faithful re-statement of yarn 1's `shouldWrapKey`, kept INDEPENDENT of the
 // production `mustQuoteSpec` so a drift in either is caught. It is asserted below
@@ -354,7 +354,7 @@ describe('yarn-classic entry-key quoting fidelity (F9)', () => {
   // (`abbrev@1, abbrev@^1.0.0:`). Post-F9 it byte-round-trips in FULL.
   it('gatsbyjs-gatsby-1f38c85 byte-round-trips in full (only divergence was multi-key quoting)', () => {
     const content = readFileSync(
-      resolve(here, '../../resources/fixtures/integrity/gatsbyjs-gatsby-1f38c85-multihash/yarn.lock'), 'utf8')
+      resolve(here, '../../vendor/fixtures/integrity/gatsbyjs-gatsby-1f38c85-multihash/yarn.lock'), 'utf8')
     expect(detect(content)).toBe('yarn-classic')
     // The repro: the bare multi-key must stay BARE, not become `"abbrev@1, …":`.
     const out = stringify('yarn-classic', parse('yarn-classic', content))

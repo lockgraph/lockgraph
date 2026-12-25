@@ -83,7 +83,7 @@ function count(corpus, mode, pair, verdict, file) {
 }
 
 const sets = fixtures
-  ? { fixtures: 'src/test/resources/fixtures' }
+  ? { fixtures: 'src/test/vendor/fixtures' }
   : Object.fromEntries(Object.entries(CORPORA).filter(([name]) => only === undefined || name === only))
 
 for (const [corpus, dir] of Object.entries(sets)) {

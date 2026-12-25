@@ -23,7 +23,7 @@ import type { Diagnostic } from '../../main/ts/graph.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (scenario: string, file: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', scenario, file), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', scenario, file), 'utf8')
 
 // `yarn-berry-v10` is produced by stable Yarn 4.17.1, but the shared `simple`
 // corpus still has no checked-in native v10 fixture. Excluded from this

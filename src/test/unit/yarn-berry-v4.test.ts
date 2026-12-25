@@ -24,7 +24,7 @@ import { check as checkV9, parse as parseV9 } from '../../main/ts/formats/yarn-b
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (rel: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', rel), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', rel), 'utf8')
 
 const FIXTURES = [
   'deps-with-scopes',

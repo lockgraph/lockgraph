@@ -6,7 +6,7 @@ import { parse, stringify } from '../../../main/ts/index.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const realWorld = (rel: string): string =>
-  readFileSync(resolve(here, '../../resources/fixtures/real-world', rel), 'utf8')
+  readFileSync(resolve(here, '../../vendor/fixtures/real-world', rel), 'utf8')
 
 // install-path replay. An un-mutated same-PM npm
 // round-trip replays the parse-captured placement verbatim (skips the

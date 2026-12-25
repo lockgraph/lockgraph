@@ -78,7 +78,7 @@ const to = argOf('--to')
 const projects = argv.includes('--projects')
 
 // Tracked, so this digest is reproducible from a clean checkout.
-const PROJECTS = 'src/test/resources/fixtures/real-world'
+const PROJECTS = 'src/test/vendor/fixtures/real-world'
 const LOCK_NAMES = ['yarn.lock', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'bun.lock', 'deno.lock']
 
 function* walk(dir) {

@@ -25,9 +25,9 @@ import { pruneOrphans } from '../../main/ts/optimize/prune.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (rel: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', rel), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', rel), 'utf8')
 const templateDir = (rel: string): string =>
-  resolve(here, '../resources/fixtures/templates', rel)
+  resolve(here, '../vendor/fixtures/templates', rel)
 
 const PATCH_BYTES = readFileSync(
   resolve(templateDir('patch-yarn'), '.yarn/patches/lodash-npm-4.17.21-6382451519.patch'),

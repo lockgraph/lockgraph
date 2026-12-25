@@ -26,7 +26,7 @@ import { detect, parse, stringify } from '../../../main/ts/index.ts'
 //     rather than diagnosed.
 const here = dirname(fileURLToPath(import.meta.url))
 const lock = (name: string): string =>
-  readFileSync(resolve(here, '../../resources/fixtures/real-world', name, 'package-lock.json'), 'utf8')
+  readFileSync(resolve(here, '../../vendor/fixtures/real-world', name, 'package-lock.json'), 'utf8')
 
 const RESOLVED_FALSE = [
   'marvelouswololo-ssr-react-reduced',

@@ -1,7 +1,7 @@
 // lockfile-test-utils.ts — family-agnostic test utilities for lockfile adapters.
 //
 // Hosts helpers that are identical across families (npm-flat, pnpm-flat,
-// и future ones): fixture IO rooted at `src/test/resources/fixtures/lockfiles`,
+// и future ones): fixture IO rooted at `src/test/vendor/fixtures/lockfiles`,
 // graph snapshot comparisons, diagnostic-collecting adapter calls.
 // Family-specific concerns (spec types, fixture catalogues, version literals)
 // live in the per-family `_*-flat-test-utils.ts` modules and import from
@@ -18,8 +18,8 @@ import { dirname, resolve } from 'node:path'
 import { type Diagnostic, type Graph, type GraphDiff } from '../../main/ts/graph.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const fixturesRoot = resolve(here, '../resources/fixtures/lockfiles')
-const templatesRoot = resolve(here, '../resources/fixtures/templates')
+const fixturesRoot = resolve(here, '../vendor/fixtures/lockfiles')
+const templatesRoot = resolve(here, '../vendor/fixtures/templates')
 
 /** Read a lockfile fixture by `<scenario>/<adapter>.lock` relative path. */
 export const fixture = (rel: string): string =>
@@ -28,7 +28,7 @@ export const fixture = (rel: string): string =>
 /**
  * Absolute path to the template workspace directory for a fixture name,
  * e.g. `templateRootOf('patch-yarn')` →
- * `src/test/resources/fixtures/templates/patch-yarn`. The template root
+ * `src/test/vendor/fixtures/templates/patch-yarn`. The template root
  * houses the `package.json` + `.yarn/patches/...` source the canonical
  * recipe needs for `+patch=<hash>` derivation; threading it через
  * `parseFixtureGraph` (см. `_pnpm-flat-test-utils.ts`) keeps the

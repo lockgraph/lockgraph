@@ -11,7 +11,7 @@ import { getBunOverridesCanonical } from '../../main/ts/formats/bun-text.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (file: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles/simple', file), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles/simple', file), 'utf8')
 
 describe('completenessOf', () => {
   it('reports the source floor with structural and sealed-graph evidence', () => {

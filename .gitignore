@@ -66,8 +66,8 @@ typings/
 # Output of 'npm pack'
 *.tgz
 # …except vendored test-fixture tarballs (berry-checksum conformance)
-!src/test/resources/fixtures/tarballs/*.tgz
-src/test/resources/fixtures/_report.json
+!src/test/vendor/fixtures/tarballs/*.tgz
+src/test/vendor/fixtures/_report.json
 
 # Yarn Integrity file
 .yarn-integrity

@@ -46,7 +46,7 @@ const FORMATS = [
 ] as const satisfies readonly FormatId[]
 
 const fixture = (file: string): string => readFileSync(
-  resolve(here, '../resources/fixtures/lockfiles/simple', file),
+  resolve(here, '../vendor/fixtures/lockfiles/simple', file),
   'utf8',
 )
 

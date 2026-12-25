@@ -17,7 +17,7 @@ import {
 } from '../../main/ts/recipe/artifact-envelope.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const tgz = (rel: string): Buffer => readFileSync(resolve(here, '../resources/fixtures/tarballs', rel))
+const tgz = (rel: string): Buffer => readFileSync(resolve(here, '../vendor/fixtures/tarballs', rel))
 
 // Skip gracefully if the optional backend isn't installed (it's a devDep here,
 // so normally it runs); never fail CI just because the opt-in dep is absent.

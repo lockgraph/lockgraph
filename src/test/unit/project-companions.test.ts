@@ -14,7 +14,7 @@ import type { Graph, OverrideConstraint } from '../../main/ts/graph.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (file: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles/simple', file), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles/simple', file), 'utf8')
 
 function authored(overrides: readonly OverrideConstraint[]): { graph: Graph; evidence: EvidenceContext } {
   const graph = parse('npm-3', fixture('npm-3.lock'))

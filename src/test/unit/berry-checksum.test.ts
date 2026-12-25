@@ -3,7 +3,7 @@
 // The digest is all-or-nothing: a single divergent byte in the reproduced
 // cache zip changes the SHA-512. The static fixture below is yarn's own ground
 // truth (the checksum it wrote for `ms@2.1.3` in a real yarn-berry lockfile,
-// `src/test/resources/fixtures/lockfiles/yarn-crlf/yarn-berry-v8.lock:27`).
+// `src/test/vendor/fixtures/lockfiles/yarn-crlf/yarn-berry-v8.lock:27`).
 
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -19,7 +19,7 @@ import {
 } from '../../main/ts/recipe/artifact-envelope.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const tarball = (rel: string): Buffer => readFileSync(resolve(here, '../resources/fixtures/tarballs', rel))
+const tarball = (rel: string): Buffer => readFileSync(resolve(here, '../vendor/fixtures/tarballs', rel))
 
 describe('recipe/berry-checksum ()', () => {
   it('reproduces ms@2.1.3 berry checksum byte-exact (STORE / 10c0)', () => {

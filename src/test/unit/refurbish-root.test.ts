@@ -17,14 +17,14 @@ const here = dirname(fileURLToPath(import.meta.url))
 describe('root refurbish repair seam', () => {
   it('adapts the public graph while preserving the primitive format-default cache key', async () => {
     const lock = readFileSync(
-      resolve(here, '../resources/fixtures/lockfiles/simple/yarn-berry-v8.lock'),
+      resolve(here, '../vendor/fixtures/lockfiles/simple/yarn-berry-v8.lock'),
       'utf8',
     ).replace(/^  checksum: 10c0\/d924[^\n]*\n/m, '')
     const graph = parse(lock, 'yarn-berry-v8')
     const tarballs: NpmTarballSource = {
       async tarball(name, version) {
         return name === 'ms' && version === '2.1.3'
-          ? readFileSync(resolve(here, '../resources/fixtures/tarballs/ms-2.1.3.tgz'))
+          ? readFileSync(resolve(here, '../vendor/fixtures/tarballs/ms-2.1.3.tgz'))
           : undefined
       },
     }

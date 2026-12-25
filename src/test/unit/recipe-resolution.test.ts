@@ -18,7 +18,7 @@ import { convert, parse, stringify } from '../../main/ts/index.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (rel: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', rel), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', rel), 'utf8')
 
 // === Primitive — parse ======================================================
 

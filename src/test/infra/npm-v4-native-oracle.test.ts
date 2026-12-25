@@ -21,10 +21,10 @@ import {
 } from '../helpers/frozen-registry-process.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const tarballPath = resolve(here, '../resources/fixtures/tarballs/ms-2.1.3.tgz')
+const tarballPath = resolve(here, '../vendor/fixtures/tarballs/ms-2.1.3.tgz')
 const denoNpmOnlyPath = resolve(
   here,
-  '../resources/fixtures/lockfiles/deno-npm-only/deno.lock',
+  '../vendor/fixtures/lockfiles/deno-npm-only/deno.lock',
 )
 const registryScript = resolve(here, '../helpers/frozen-registry.mjs')
 const nodeRange = '^22.22.2 || ^24.15.0 || >=26.0.0'

@@ -18,7 +18,7 @@ import type { Manifest } from '../../main/ts/graph.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (group: string, file: string): string =>
-  readFileSync(resolve(here, `../resources/fixtures/lockfiles/${group}/${file}`), 'utf8')
+  readFileSync(resolve(here, `../vendor/fixtures/lockfiles/${group}/${file}`), 'utf8')
 
 const repositoryManifests: Record<string, Manifest> = {
   '': {

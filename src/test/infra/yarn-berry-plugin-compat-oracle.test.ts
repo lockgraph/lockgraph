@@ -28,14 +28,14 @@ import {
 } from '../helpers/frozen-registry-process.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const tarballPath = resolve(here, '../resources/fixtures/tarballs/ms-2.1.3.tgz')
+const tarballPath = resolve(here, '../vendor/fixtures/tarballs/ms-2.1.3.tgz')
 const resolveTarballPath = resolve(
   here,
-  '../resources/fixtures/tarballs/resolve-1.22.8.tgz',
+  '../vendor/fixtures/tarballs/resolve-1.22.8.tgz',
 )
 const typescriptTarballPath = resolve(
   here,
-  '../resources/fixtures/tarballs/typescript-5.6.2.tgz',
+  '../vendor/fixtures/tarballs/typescript-5.6.2.tgz',
 )
 const registryScript = resolve(here, '../helpers/frozen-registry.mjs')
 const tarballBytes = readFileSync(tarballPath)

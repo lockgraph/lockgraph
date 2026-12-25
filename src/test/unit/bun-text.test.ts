@@ -80,7 +80,7 @@ const parseFixtureGraph = (name: typeof FIXTURES[number]): Graph =>
 const WORKSPACE_MANIFEST_FIXTURE = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    '../resources/fixtures/workspace-manifest/bun-1.3.14-unnamed-root-peers/bun.lock',
+    '../vendor/fixtures/workspace-manifest/bun-1.3.14-unnamed-root-peers/bun.lock',
   ),
   'utf8',
 )
@@ -90,7 +90,7 @@ const WORKSPACE_MANIFEST_FIXTURE = readFileSync(
 const UNMODELLED_KEYS_FIXTURE = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    '../resources/fixtures/workspace-manifest/bun-1.3.14-unmodelled-keys/bun.lock',
+    '../vendor/fixtures/workspace-manifest/bun-1.3.14-unmodelled-keys/bun.lock',
   ),
   'utf8',
 )
@@ -768,7 +768,7 @@ describe('bun-text — top-level fidelity blocks (overrides / trusted / patched)
     const here = dirname(fileURLToPath(import.meta.url))
     const realWorld = resolve(
       here,
-      '../resources/fixtures/real-world/oven-sh-bun-main-3a79bd7/bun.lock',
+      '../vendor/fixtures/real-world/oven-sh-bun-main-3a79bd7/bun.lock',
     )
     const input = readFileSync(realWorld, 'utf8')
     const out = stringify(parse(input))

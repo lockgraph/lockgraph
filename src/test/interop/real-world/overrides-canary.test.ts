@@ -18,7 +18,7 @@ import type { Manifest } from '../../../main/ts/graph.ts'
 // outcome rather than failing the overrides canary on an orthogonal bug.
 
 const here = dirname(fileURLToPath(import.meta.url))
-const ROOT = resolve(here, '../../resources/fixtures/real-world')
+const ROOT = resolve(here, '../../vendor/fixtures/real-world')
 const LOCK_NAMES = ['pnpm-lock.yaml', 'yarn.lock', 'package-lock.json', 'bun.lock'] as const
 
 /** Build a Manifest from a fixture's root package.json native override blocks. */

@@ -19,9 +19,9 @@ import { sentinelHashOf } from '../../main/ts/recipe/patch.ts'
 import { graphOf, addPackage } from './_modify-test-utils.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const tgz = (rel: string): Buffer => readFileSync(resolve(here, '../resources/fixtures/tarballs', rel))
+const tgz = (rel: string): Buffer => readFileSync(resolve(here, '../vendor/fixtures/tarballs', rel))
 const berryV8Lock = (): string => readFileSync(
-  resolve(here, '../resources/fixtures/lockfiles/simple/yarn-berry-v8.lock'),
+  resolve(here, '../vendor/fixtures/lockfiles/simple/yarn-berry-v8.lock'),
   'utf8',
 )
 

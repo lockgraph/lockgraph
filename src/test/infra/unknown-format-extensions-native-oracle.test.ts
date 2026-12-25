@@ -20,7 +20,7 @@ import {
 
 const UNKNOWN_KEY = 'zzzUnknownVendor'
 const here = dirname(fileURLToPath(import.meta.url))
-const tarballPath = resolve(here, '../resources/fixtures/tarballs/ms-2.1.3.tgz')
+const tarballPath = resolve(here, '../vendor/fixtures/tarballs/ms-2.1.3.tgz')
 const registryScript = resolve(here, '../helpers/frozen-registry.mjs')
 let registry: FrozenRegistryProcess | undefined
 

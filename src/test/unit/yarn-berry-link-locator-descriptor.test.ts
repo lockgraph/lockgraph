@@ -243,7 +243,7 @@ describe('yarn-berry link:/portal: ::locator= descriptor round-trip (Bug #90)', 
 // fixture is a v9 lock.
 const here = dirname(fileURLToPath(import.meta.url))
 const babelLock = readFileSync(
-  resolve(here, '../resources/fixtures/real-world/babel-babel-main-ae57969/yarn.lock'),
+  resolve(here, '../vendor/fixtures/real-world/babel-babel-main-ae57969/yarn.lock'),
   'utf8',
 )
 

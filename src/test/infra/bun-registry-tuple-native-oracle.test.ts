@@ -9,7 +9,7 @@ import {
   startFrozenRegistry, stopFrozenRegistry, type FrozenRegistryProcess,
 } from '../helpers/frozen-registry-process.ts'
 
-const tarball = resolve('src/test/resources/fixtures/tarballs/ms-2.1.3.tgz')
+const tarball = resolve('src/test/vendor/fixtures/tarballs/ms-2.1.3.tgz')
 const bytes = readFileSync(tarball)
 const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
 const sha1 = createHash('sha1').update(bytes).digest('hex')

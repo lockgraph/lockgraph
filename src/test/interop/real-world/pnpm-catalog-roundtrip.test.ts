@@ -6,7 +6,7 @@ import { parse, stringify } from '../../../main/ts/index.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const realWorld = (rel: string): string =>
-  readFileSync(resolve(here, '../../resources/fixtures/real-world', rel), 'utf8')
+  readFileSync(resolve(here, '../../vendor/fixtures/real-world', rel), 'utf8')
 
 // pnpm catalog: protocol — round-trip BLOCKER regression (#56).
 // Before the fix the adapter dropped the top-level `catalogs:` block on emit

@@ -7,7 +7,7 @@ import type { Manifest } from '../../main/ts/api/public/graph.ts'
 
 // Real yarn-classic monorepos. `yarn.lock` and every `package.json` here are
 // byte-identical to the recorded upstream commit (see fixtures/real-world/README.md).
-const REAL_WORLD = resolve(dirname(fileURLToPath(import.meta.url)), '../resources/fixtures/real-world')
+const REAL_WORLD = resolve(dirname(fileURLToPath(import.meta.url)), '../vendor/fixtures/real-world')
 const EXCALIDRAW = join(REAL_WORLD, 'excalidraw-excalidraw-master-3372149')
 const CYPRESS = join(REAL_WORLD, 'cypress-io-cypress-develop-1152c0d')
 

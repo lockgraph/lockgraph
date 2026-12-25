@@ -21,7 +21,7 @@ let cwd: string
 let lockfile: string
 
 beforeAll(async () => {
-  registry = await startFrozenRegistry(resolve(here, '../helpers/frozen-registry.mjs'), [resolve(here, '../resources/fixtures/tarballs/ms-2.1.3.tgz')])
+  registry = await startFrozenRegistry(resolve(here, '../helpers/frozen-registry.mjs'), [resolve(here, '../vendor/fixtures/tarballs/ms-2.1.3.tgz')])
   if (registry.registry === undefined) return
   process.env.LOCKGRAPH_TEST_REGISTRY = registry.registry
   cwd = mkdtempSync(join(tmpdir(), 'lockgraph-root-discovery-'))

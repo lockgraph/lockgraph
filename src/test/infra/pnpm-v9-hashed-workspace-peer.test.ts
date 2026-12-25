@@ -7,7 +7,7 @@ import { parse, stringify } from '../../main/ts/index.ts'
 const here = dirname(fileURLToPath(import.meta.url))
 const input = readFileSync(resolve(
   here,
-  '../resources/fixtures/real-world/angular-angular-main-45e8fb5/pnpm-lock.yaml',
+  '../vendor/fixtures/real-world/angular-angular-main-45e8fb5/pnpm-lock.yaml',
 ), 'utf8')
 
 const peerNames = [

@@ -16,7 +16,7 @@ import { sri } from '../_integrity-fixtures.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (scenario: string, file: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', scenario, file), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', scenario, file), 'utf8')
 
 function graphOf(build: (builder: Builder) => void) {
   const builder = newBuilder()

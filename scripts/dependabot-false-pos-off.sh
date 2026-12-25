@@ -14,13 +14,15 @@
 # invokes npm/pnpm/yarn/bun on these very directories.
 #
 # `exclude-paths` in `.github/dependabot.yml` does NOT suppress these. That key
-# governs version-update PRs; alerts come from the dependency graph, which has no
-# path exclusion. Both are configured here anyway, and the alert count proves the
-# split: the exclusion has been in place while all 1,683 alerts stood.
+# governs version-update PRs; alerts come from the dependency graph.
 #
-# So dismissal is the only lever, and it is per alert and permanent for that
-# alert — but NOT for a future one, so every new real-world fixture raises a new
-# batch. Re-run this after adding fixtures.
+# The dependency graph does skip folders named for vendored code (`vendor/`,
+# `third-party/`, `extern/`), which is why the fixtures live in
+# `src/test/vendor/fixtures`:
+# https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/troubleshooting-the-dependency-graph
+#
+# This script is the fallback for alerts that are still open. Dismissal is per
+# alert and permanent for that alert, but does not cover a future one.
 #
 # Usage:
 #   scripts/dependabot-false-pos-off.sh            # confirm, then dismiss
@@ -30,7 +32,7 @@
 set -euo pipefail
 
 REPO="${REPO:-lockgraph/lockgraph}"
-PREFIX="${PREFIX:-src/test/resources/fixtures/}"
+PREFIX="${PREFIX:-src/test/}"
 # GitHub throttles mutating REST calls with a SECONDARY limit that no header
 # announces up front; it answers 403/429 with `Retry-After` instead. So pace
 # gently and let the backoff below discover the real ceiling rather than guessing

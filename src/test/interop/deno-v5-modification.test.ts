@@ -16,7 +16,7 @@ import { parseSri } from '../../main/ts/recipe/integrity.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (filename: string): string => readFileSync(
-  resolve(here, `../resources/fixtures/lockfiles/simple/${filename}`),
+  resolve(here, `../vendor/fixtures/lockfiles/simple/${filename}`),
   'utf8',
 )
 

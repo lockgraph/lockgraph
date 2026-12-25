@@ -15,7 +15,7 @@ import { newBuilder, type EdgeKind, type Graph } from '../../main/ts/graph.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const realWorldFixture = (directory: string, file: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/real-world', directory, file), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/real-world', directory, file), 'utf8')
 
 const vscodeNpm3 = (): string =>
   realWorldFixture('microsoft-vscode-main-ddd12d5', 'package-lock.json')

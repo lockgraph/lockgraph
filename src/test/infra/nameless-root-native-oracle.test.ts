@@ -36,7 +36,7 @@ const candidate = (lockfile: string, adapter: FrozenOracleAdapter): FrozenOracle
 }
 
 beforeAll(async () => {
-  registry = await startFrozenRegistry(resolve(here, '../helpers/frozen-registry.mjs'), [resolve(here, '../resources/fixtures/tarballs/ms-2.1.3.tgz')])
+  registry = await startFrozenRegistry(resolve(here, '../helpers/frozen-registry.mjs'), [resolve(here, '../vendor/fixtures/tarballs/ms-2.1.3.tgz')])
   if (registry.registry === undefined) return
   process.env.LOCKGRAPH_TEST_REGISTRY = registry.registry
   for (const adapter of adapters) native.set(adapter.alias, createNativeLock(adapter, projectFiles(adapter)))

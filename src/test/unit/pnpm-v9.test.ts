@@ -488,7 +488,7 @@ describe('pnpm-v9 — peer resolution (workspace-peer edge / dedup + patch-hash)
 const here = dirname(fileURLToPath(import.meta.url))
 const explicitKeyLock = (): string =>
   readFileSync(
-    resolve(here, '../resources/fixtures/pnpm-explicit-key/expo-skia-patched/pnpm-lock.yaml'),
+    resolve(here, '../vendor/fixtures/pnpm-explicit-key/expo-skia-patched/pnpm-lock.yaml'),
     'utf8',
   )
 

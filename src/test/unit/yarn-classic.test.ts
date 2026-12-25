@@ -54,7 +54,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (rel: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', rel), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', rel), 'utf8')
 
 const FIXTURES = [
   'deps-with-scopes',
@@ -552,7 +552,7 @@ describe('yarn-classic — stringify', () => {
     ['real-world/hahazexia-scan2findimgs-localdep/yarn.lock', 'sharp@^0.32.0:'],
     ['real-world/magento-pwa-studio-localdep/yarn.lock', 'regenerator-runtime@^0.13.4:'],
   ])('%s replays a malformed integrity verbatim, with its resolved line', (name, header) => {
-    const lock = readFileSync(resolve(here, '../resources/fixtures', name), 'utf8')
+    const lock = readFileSync(resolve(here, '../vendor/fixtures', name), 'utf8')
     const entry = lock.slice(lock.indexOf(`\n${header}\n`) + 1).split('\n\n')[0]!
     expect(entry).toMatch(/^ {2}integrity sha512-\S+$/m)
     expect(entry).toMatch(/^ {2}resolved "\S+#[0-9a-f]{40}"$/m)
@@ -563,7 +563,7 @@ describe('yarn-classic — stringify', () => {
   })
 
   it('keeps a malformed integrity in the headerless lock it recovers', () => {
-    const lock = readFileSync(resolve(here, '../resources/fixtures', 'detect/yarn-classic-headerless/yarn.lock'), 'utf8')
+    const lock = readFileSync(resolve(here, '../vendor/fixtures', 'detect/yarn-classic-headerless/yarn.lock'), 'utf8')
     const lines = ['  resolved "https://registry.yarnpkg.com/lodash/-/lodash-4.17.21.tgz#679591c564c3bffaae8454cf0b3df370c3d6911c"',
       '  integrity sha512-v2kDEe57lecTulaDIuNTPy3Ry4gLGJ6Z1O3vE1krgXZNrsQ+LFTGHVxVjcXPs17LhbZVGedAJv8XZ1tvj5FvK/g==']
 
@@ -573,7 +573,7 @@ describe('yarn-classic — stringify', () => {
   })
 
   it('does not carry a malformed integrity onto a bumped version', async () => {
-    const lock = readFileSync(resolve(here, '../resources/fixtures', 'real-world/magento-pwa-studio-localdep/yarn.lock'), 'utf8')
+    const lock = readFileSync(resolve(here, '../vendor/fixtures', 'real-world/magento-pwa-studio-localdep/yarn.lock'), 'utf8')
     const registry = {
       // eslint-disable-next-line @typescript-eslint/require-await
       async packument() { return undefined },

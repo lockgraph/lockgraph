@@ -27,7 +27,7 @@ import { expectEmptyGraphDiff, graphSnapshot } from '../helpers/lockfile-test-ut
 const here = dirname(fileURLToPath(import.meta.url))
 const BACKSTAGE = resolve(
   here,
-  '../resources/fixtures/real-world/backstage-backstage-master-b55138e/yarn.lock',
+  '../vendor/fixtures/real-world/backstage-backstage-master-b55138e/yarn.lock',
 )
 
 const kib = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KiB`

@@ -1,6 +1,6 @@
 // lockgraph — LIVE example fixtures guard.
 //
-// `src/test/resources/fixtures/lockgraph/*.lockgraph` holds one real `.lockgraph`
+// `src/test/vendor/fixtures/lockgraph/*.lockgraph` holds one real `.lockgraph`
 // rendering per PM family, generated from the real-world corpus so the format can
 // be eyeballed on production data. This suite keeps those committed renderings
 // honest with two guards per fixture:
@@ -35,8 +35,8 @@ import { parse as parseLockgraph, stringify as stringifyLockgraph } from '../../
 import { expectEmptyGraphDiff, graphSnapshot } from '../helpers/lockfile-test-utils.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const rw = (rel: string): string => resolve(here, '../resources/fixtures/real-world', rel)
-const lg = (rel: string): string => resolve(here, '../resources/fixtures/lockgraph', rel)
+const rw = (rel: string): string => resolve(here, '../vendor/fixtures/real-world', rel)
+const lg = (rel: string): string => resolve(here, '../vendor/fixtures/lockgraph', rel)
 
 // Pinned so the committed fixtures have a STABLE META block. The BODY the guards
 // compare is generatedAt-independent, so this only affects the (excluded) META.

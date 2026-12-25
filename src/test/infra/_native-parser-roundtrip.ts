@@ -14,7 +14,7 @@ export const { nativeReader } = require('../helpers/native-parsers/index.cjs') a
   nativeReader: (format: string) => { pm: string; read: (text: string) => unknown } | undefined
 }
 
-export const fixturesRoot = resolve('src/test/resources/fixtures')
+export const fixturesRoot = resolve('src/test/vendor/fixtures')
 const CROSS_TARGETS: FormatId[] = ['yarn-classic', 'yarn-berry-v10', 'pnpm-v9', 'npm-3']
 
 function lockfilesUnder(directory: string): string[] {

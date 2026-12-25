@@ -20,7 +20,7 @@ import { parse as parseV10, stringify as stringifyV10 } from '../../main/ts/form
 import { parse as parseV8, stringify as stringifyV8, enrich as enrichV8, optimize as optimizeV8 } from '../../main/ts/formats/yarn-berry-v8.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const realWorldRoot = resolve(here, '../resources/fixtures/real-world/yarnpkg-berry-master-6861e75')
+const realWorldRoot = resolve(here, '../vendor/fixtures/real-world/yarnpkg-berry-master-6861e75')
 const realWorldLock = readFileSync(resolve(realWorldRoot, 'yarn.lock'), 'utf8')
 
 // Collect every entry-key string (the quoted-or-bare top-level block key) from a

@@ -21,7 +21,7 @@ import { parse, stringify } from '../../main/ts/index.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (name: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/npm-serialize', name), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/npm-serialize', name), 'utf8')
 
 describe('npm serialisation fidelity — byte-identical to npm', () => {
   it('npm-3 (esbuild+debug) round-trips BYTE-IDENTICAL', () => {

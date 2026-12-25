@@ -7,8 +7,8 @@ import type { FormatId } from '../../../main/ts/index.ts'
 import type { Diagnostic } from '../../../main/ts/graph.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const realWorld = resolve(here, '../../resources/fixtures/real-world')
-const unitLockfiles = resolve(here, '../../resources/fixtures/lockfiles')
+const realWorld = resolve(here, '../../vendor/fixtures/real-world')
+const unitLockfiles = resolve(here, '../../vendor/fixtures/lockfiles')
 
 function collectResolveViolations(format: FormatId, lock: string): Diagnostic[] {
   const graph = parse(format, lock)

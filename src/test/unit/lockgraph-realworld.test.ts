@@ -21,7 +21,7 @@ import { expectEmptyGraphDiff, graphSnapshot } from '../helpers/lockfile-test-ut
 
 const here = dirname(fileURLToPath(import.meta.url))
 const rw = (rel: string): string =>
-  resolve(here, '../resources/fixtures/real-world', rel)
+  resolve(here, '../vendor/fixtures/real-world', rel)
 
 // A diverse slice of the real-world corpus — one or more per family, chosen for
 // shape diversity (git deps, monorepo workspace fan-out, patches, npm-aliases).

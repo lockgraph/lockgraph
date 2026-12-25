@@ -7,7 +7,7 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 3
     exclude-paths:
-      - "src/test/resources/fixtures/**"
+      - "src/test/**"
     groups:
       # LOCKSTEP FAMILIES. These publish a core and its plugins together and pin
       # the peer to an EXACT version — `@size-limit/file@13.0.3` requires

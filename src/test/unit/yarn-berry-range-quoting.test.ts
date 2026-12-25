@@ -8,8 +8,8 @@ import { stringify as stringifySyml } from '../../main/ts/formats/_yarn-syml.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fix = (rel: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', rel), 'utf8')
-const FIX_ROOT = resolve(here, '../resources/fixtures')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', rel), 'utf8')
+const FIX_ROOT = resolve(here, '../vendor/fixtures')
 
 // Extract every `<name>: <value>` pair that appears inside a dependency /
 // peerDependency block, returning the VERBATIM value token (with surrounding

@@ -13,7 +13,7 @@ export function fixtureLockfile(fixtureName: string, format: FormatId): string {
       ? 'deno'
       : format
   const source = readFileSync(
-    resolve(here, '../resources/fixtures/lockfiles', fixtureName, `${sourceFormat}.lock`),
+    resolve(here, '../vendor/fixtures/lockfiles', fixtureName, `${sourceFormat}.lock`),
     'utf8',
   )
   if (format !== 'yarn-berry-v10') return source

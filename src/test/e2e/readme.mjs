@@ -19,7 +19,7 @@ const js = join(out, 'js')
 const fixtures = {
   'simple-pnpm-v9-to-npm3': {
     manifest: { name: 'case-simple', version: '0.0.0' },
-    lock: join(root, 'src/test/resources/fixtures/lockfiles/simple/pnpm-v9.lock'),
+    lock: join(root, 'src/test/vendor/fixtures/lockfiles/simple/pnpm-v9.lock'),
     as: 'pnpm-lock.yaml',
     async verify(cwd) {
       const lock = JSON.parse(await readFile(join(cwd, 'package-lock.json'), 'utf8'))
@@ -34,7 +34,7 @@ const fixtures = {
   },
   'pnpm-v9-to-npm3': {
     manifest: { name: 'case-simple', version: '0.0.0' },
-    lock: join(root, 'src/test/resources/fixtures/lockfiles/simple/pnpm-v9.lock'),
+    lock: join(root, 'src/test/vendor/fixtures/lockfiles/simple/pnpm-v9.lock'),
     as: 'pnpm-lock.yaml',
     async verify(cwd) {
       const lock = JSON.parse(await readFile(join(cwd, 'package-lock.json'), 'utf8'))
@@ -45,17 +45,17 @@ const fixtures = {
   },
   // Nothing is written; the assertion is that the program runs to completion.
   'yarn-berry-v9-in-place': {
-    lock: join(root, 'src/test/resources/fixtures/lockfiles/simple/yarn-berry-v9.lock'),
+    lock: join(root, 'src/test/vendor/fixtures/lockfiles/simple/yarn-berry-v9.lock'),
     as: 'yarn.lock',
     async verify() {},
   },
   'pnpm-v9-in-place': {
-    lock: join(root, 'src/test/resources/fixtures/lockfiles/simple/pnpm-v9.lock'),
+    lock: join(root, 'src/test/vendor/fixtures/lockfiles/simple/pnpm-v9.lock'),
     as: 'pnpm-lock.yaml',
     async verify() {},
   },
   'pnpm-v9-swept': {
-    lock: join(root, 'src/test/resources/fixtures/lockfiles/simple/pnpm-v9.lock'),
+    lock: join(root, 'src/test/vendor/fixtures/lockfiles/simple/pnpm-v9.lock'),
     as: 'pnpm-lock.yaml',
     async verify(cwd) {
       const before = await readFile(fixtures['pnpm-v9-swept'].lock, 'utf8')

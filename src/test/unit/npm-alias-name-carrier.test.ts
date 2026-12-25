@@ -12,7 +12,7 @@ import { newBuilder } from '../../main/ts/graph.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webpackYarnLock = readFileSync(
-  resolve(here, '../resources/fixtures/real-world/webpack-webpack-main-66f71f8/yarn.lock'),
+  resolve(here, '../vendor/fixtures/real-world/webpack-webpack-main-66f71f8/yarn.lock'),
   'utf8',
 )
 

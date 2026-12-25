@@ -10,7 +10,7 @@ import type { FormatId } from '../../main/ts/api/format-contract.ts'
 // write-enabled run must find nothing to change.
 
 const pnpm = resolve('node_modules/pm-pnpm-12/pnpm')
-const fixtures = resolve('src/test/resources/fixtures')
+const fixtures = resolve('src/test/vendor/fixtures')
 const lockOf = (name: string, format: FormatId) =>
   readFileSync(resolve(fixtures, 'lockfiles', name, `${format}.lock`), 'utf8')
 

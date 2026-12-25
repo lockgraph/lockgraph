@@ -3,7 +3,7 @@ import { basename, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { detect, parse, stringify } from '../../main/ts/index.ts'
 
-const fixturesRoot = resolve('src/test/resources/fixtures')
+const fixturesRoot = resolve('src/test/vendor/fixtures')
 
 interface FixtureCorpus {
   directory: string

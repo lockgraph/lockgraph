@@ -18,7 +18,7 @@ import { mkIntegrity } from '../_integrity-fixtures.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (rel: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles', rel), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles', rel), 'utf8')
 
 // v10 fixtures are synthesised from v9 by re-stringifying a v9-parsed graph
 // through the v10 emitter (which only differs from v9 in the

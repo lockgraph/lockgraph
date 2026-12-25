@@ -11,7 +11,7 @@ import type { Diagnostic } from '../../main/ts/graph.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const realWorldFixture = (name: string): string =>
-  readFileSync(resolve(here, `../resources/fixtures/real-world/${name}/yarn.lock`), 'utf8')
+  readFileSync(resolve(here, `../vendor/fixtures/real-world/${name}/yarn.lock`), 'utf8')
 
 const NPM_TARGETS = ['npm-1', 'npm-2', 'npm-3', 'npm-4'] as const satisfies readonly FormatId[]
 const LOCAL_CASES = [

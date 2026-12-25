@@ -13,7 +13,7 @@ import { stringifyAssessed } from '../../main/ts/convert/orchestrator.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = (file: string): string =>
-  readFileSync(resolve(here, '../resources/fixtures/lockfiles/simple', file), 'utf8')
+  readFileSync(resolve(here, '../vendor/fixtures/lockfiles/simple', file), 'utf8')
 const pnpmBin = resolve(process.cwd(), 'node_modules/pm-pnpm-10/bin/pnpm.cjs')
 
 describe('project companions: pnpm frozen oracle', () => {
