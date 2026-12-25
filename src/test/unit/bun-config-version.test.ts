@@ -68,9 +68,7 @@ describe('Bun cross-format configVersion', () => {
     it(`${target}: noop mutation retains the measured pnpm source family`, () => {
       const source = parse(inputs['pnpm-v9'], 'pnpm-v9', { manifests })
       const changed = source.mutate(() => {}).graph
-      expect(json(stringify(changed, target, { strict: false })).configVersion).toBe(1)
-      // Config choice must not bypass the independent adapter-state guard.
-      expect(() => stringify(changed, target)).toThrow(expect.objectContaining({ code: 'IRREDUCIBLE_LOSS' }))
+      expect(json(stringify(changed, target)).configVersion).toBe(1)
     })
 
     it.each(['pnp', 'nm-linked'] as const)(`${target}: unsupported workspace %s layout is not silently hoisted`, strategy => {

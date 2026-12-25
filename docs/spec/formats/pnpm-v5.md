@@ -74,7 +74,7 @@ packages:
 | Workspaces                                | ✓ | one `importers` entry per workspace |
 | Workspace protocol                        | ✓ | `link:` resolution |
 | Peer-dep virtualization                   | ✓ | encoded as `_peer-hash` suffix in package id |
-| `npm:` alias                              | ✓ | |
+| `npm:` alias                              | ✓ | the value is the key of the package: `al: /leaf/1.0.0` |
 | `git` / `github` protocols                | ✓ | |
 | `file` / `link` / `portal`                | ✓ | first-class |
 | `patch:` protocol                         | ✓ | via `pnpm.patchedDependencies` in package.json + lock entry |
@@ -140,6 +140,13 @@ or a numeric setting silently becomes a string.
 
 The rule is a property of the YAML codec, so it holds identically on
 [v6](./pnpm-v6.md) and [v9](./pnpm-v9.md).
+
+### Fields kept as written
+
+The fields an importer has beside its dependencies, such as `dependenciesMeta`, and the
+`deprecated`, `libc` and `peerDependenciesMeta` of a package entry are kept, also after
+[an edit](./pnpm-v9.md#after-an-edit). In a lock with `importers`, an importer without
+dependencies has `specifiers: {}`.
 
 ### `requiresBuild` on a package entry
 

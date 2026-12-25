@@ -1,5 +1,6 @@
 import type { Diagnostic, EdgeKind, Graph, PackageMetadataField } from '../graph.ts'
 import { isBunTextFormat } from '../api/format-contract.ts'
+import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
 import type {
   ProjectionLoss,
   ProjectionLossClass,
@@ -87,6 +88,44 @@ export function projectedStructuralMetadataDrops(
     if (fields.length > 0) projected.set(key, Object.freeze(new Set(fields)))
   }
   return projected.size === 0 ? undefined : projected
+}
+
+/** What a manifest says and no pnpm lock has a place for: v5 and v6 record of
+ * `hasInstallScript` only that the package needs a build. */
+const PNPM_UNRECORDED_FIELDS = [
+  'funding', 'license', 'hasInstallScript', 'workspaces', 'bundledDependencies',
+] as const satisfies readonly PackageMetadataField[]
+
+function pnpmUnrecordedFields(target: FormatId): readonly PackageMetadataField[] {
+  return target === 'pnpm-v13' ? [...PNPM_UNRECORDED_FIELDS, 'deprecated'] : PNPM_UNRECORDED_FIELDS
+}
+
+/** Fields pnpm records in a shape of its own, so that a manifest's value reads back changed. */
+const PNPM_RESHAPED_FIELDS = [
+  'bin', 'engines', 'peerDependencies', 'peerDependenciesMeta',
+] as const satisfies readonly PackageMetadataField[]
+
+/** Whether `graph` is an edited pnpm lock that is written back for pnpm. What the
+ * edit adds comes from manifests, which say more than a pnpm lock records. */
+export function isPnpmEdit(graph: Graph, target: FormatId): boolean {
+  const lineage = adapterMutationLineageOf(graph)
+  return target.startsWith('pnpm-') && lineage?.mutated === true && lineage.sourceFormat.startsWith('pnpm-')
+}
+
+/** The metadata of an edited pnpm lock that its output is not compared on. */
+export function pnpmEditMetadataDrops(
+  graph: Graph,
+  target: FormatId,
+): ReadonlyMap<string, ReadonlySet<PackageMetadataField>> {
+  const parsed = new Map(adapterMutationLineageOf(graph)!.parsedSource.tarballs())
+  return new Map([...graph.tarballs()].map(([key, payload]) => {
+    const recorded = parsed.get(key)
+    return [key, new Set([
+      ...pnpmUnrecordedFields(target),
+      ...PNPM_RESHAPED_FIELDS.filter(field => recorded === undefined
+        || JSON.stringify(payload[field]) !== JSON.stringify(recorded[field])),
+    ])]
+  }))
 }
 
 // === LOSS CLASSIFICATION ====================================================
@@ -301,10 +340,11 @@ function metadataPreflight(
       payload[field] !== undefined))
     const unsupported = present.filter(field => !target.capabilities.metadataFields.has(field))
     if (unsupported.length === 0) continue
-    const structuralExpected = unsupported.filter(field =>
-      isStructuralExpectedDrop(field, target.format))
-    const inherent = unsupported.filter(field =>
-      !isStructuralExpectedDrop(field, target.format))
+    const pnpmEdit = isPnpmEdit(graph, target.format)
+    const isExpected = (field: PackageMetadataField): boolean => isStructuralExpectedDrop(field, target.format)
+      || (pnpmEdit && pnpmUnrecordedFields(target.format).includes(field))
+    const structuralExpected = unsupported.filter(isExpected)
+    const inherent = unsupported.filter(field => !isExpected(field))
     for (const field of structuralExpected) {
       losses.push(structuralExpectedFeature(field, target.format))
     }
@@ -692,6 +732,10 @@ function diagnosticLossClass(
     || code === 'COMPLETENESS_OUTPUT_UNRESOLVED_DECLARATION_DROPPED'
     || code.endsWith('_UNKNOWN_METADATA_DROPPED')
     || code.endsWith('_PEER_DROPPED')
+    || code === 'PNPM_PEER_MISBOUND'
+    || code === 'PNPM_RANGE_UNSATISFIED'
+    || code === 'PNPM_DEPENDENCY_MISSING'
+    || code === 'PNPM_ENTRY_DROPPED'
     || code.endsWith('_PEER_VIRT_FLATTENED')
     || code.endsWith('_WORKSPACES_UNSAFE')
     || code.endsWith('_SETTINGS_DROPPED')

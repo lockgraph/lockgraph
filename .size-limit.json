@@ -6,7 +6,7 @@
       "README.md",
       "LICENSE"
     ],
-    "limit": "1700 kB",
+    "limit": "1720 kB",
     "brotli": false,
     "gzip": false
   },

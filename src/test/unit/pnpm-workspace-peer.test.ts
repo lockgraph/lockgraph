@@ -350,7 +350,7 @@ describe('state-3 evidence restoration', () => {
     expect(v9.output).toContain(`mid: 1.0.0(@scope/host@packages+host)`)
     expect(v6.output).toContain(`/consumer@1.0.0(${nested}):`)
     expect(v6.output).toContain(`/mid@1.0.0(@scope/host@packages+host):`)
-    expect(v6.output).toContain(`version: consumer@1.0.0(${nested})`)
+    expect(v6.output).toContain(`version: /consumer@1.0.0(${nested})`)
     expect(v6.output).toContain(`mid: 1.0.0(@scope/host@packages+host)`)
     expect(v9.output).not.toContain('packages/host@0.0.0')
     expect(v6.output).not.toContain('packages/host@0.0.0')

@@ -38,6 +38,7 @@ import { npm4ManifestExtensionFeatureOf } from '../formats/npm-4.ts'
 import {
   getPnpmOverridesCanonical,
   pnpmManifestExtensionFeatureOf,
+  projectedPnpmFlatResolutions,
 } from '../formats/_pnpm-flat-core.ts'
 import { composeConditionsFromPayload } from '../formats/_yarn-berry-core.ts'
 import { keysDependenciesByName, nameCollisionDiagnostics } from '../formats/_one-edge-per-name.ts'
@@ -58,6 +59,8 @@ import {
   dedupeProjectionLosses,
   blockingProjectionLosses,
   genericProjectionLoss,
+  isPnpmEdit,
+  pnpmEditMetadataDrops,
   projectedStructuralMetadataDrops,
   projectionDiagnosticLosses,
   projectionError,
@@ -686,6 +689,18 @@ function pinnedOverrides(graph: Graph): OverrideConstraint[] {
   return output
 }
 
+/** A pnpm lock records the overrides of the project, so its output has those that
+ * `pinOverride` made. What the caller passes goes first. */
+function withPinnedOverrides(
+  graph: Graph,
+  format: FormatId,
+  declared: readonly OverrideConstraint[] | undefined,
+): OverrideConstraint[] | undefined {
+  const pinned = format.startsWith('pnpm-') ? pinnedOverrides(graph) : []
+  if (pinned.length === 0) return declared === undefined ? undefined : [...declared]
+  return mergeOverrides(pinned, [...declared ?? []])
+}
+
 export function stringify(graph: Graph, format?: FormatId, options?: StringifyOptions): string
 export function stringify(graph: Graph, options: StringifyOptionsWithFormat): string
 export function stringify(format: FormatId, graph: Graph, options?: StringifyOptions): string
@@ -717,9 +732,7 @@ function stringifyResolved(
   try {
     projected = stringifyProjected(format, graph, {
       ...options,
-      overrides: options.sources?.policy === undefined
-        ? options.overrides
-        : [...options.sources.policy.overrides],
+      overrides: withPinnedOverrides(graph, format, options.sources?.policy?.overrides ?? options.overrides),
       deferDelivery: true,
     })
   } catch (error) {
@@ -798,6 +811,8 @@ export interface TargetProjection {
   readonly metadataDrops?: ReadonlyMap<string, ReadonlySet<PackageMetadataField>>
   readonly peerDependencies?: ReadonlyMap<string, Readonly<Record<string, string>>>
   readonly edgeRanges?: ReadonlyMap<string, string>
+  /** The target records the range only of what the project itself depends on. */
+  readonly projectRangesOnly?: boolean
   /** Berry's native no-version root reparses to the canonical neutral version. */
   readonly nativeBerryWorkspaceRoot?: boolean
   /** Native root spelling without changing the graph's internal importer identity. */
@@ -863,7 +878,8 @@ function snapshotEdges(
     .map(edge => {
       const source = graph.getNode(edge.src)
       const target = graph.getNode(edge.dst)
-      const declaredRange = edge.attrs?.range
+      const recordsRange = projection.projectRangesOnly !== true || source?.workspacePath !== undefined
+      const declaredRange = recordsRange ? edge.attrs?.range : undefined
       const targetProjectedRange = projection.edgeRanges?.get(projectionEdgeKey(
         edge.src,
         edge.kind,
@@ -891,7 +907,7 @@ function snapshotEdges(
             ...(declaredRange === undefined
               ? {}
               : { range: projectedRange ?? targetProjectedRange ?? declaredRange }),
-            ...(contract === 'snapshot' || edge.attrs.overrideRange === undefined
+            ...(contract === 'snapshot' || !recordsRange || edge.attrs.overrideRange === undefined
               ? {}
               : { overrideRange: edge.attrs.overrideRange }),
             ...(edge.attrs.optional === undefined ? {} : { optional: edge.attrs.optional }),
@@ -1040,6 +1056,8 @@ function projectedTargetResolutions(
     return projected.size === 0 ? undefined : projected
   }
 
+  if (target === 'pnpm-v5') return pnpmV5.projectedCanonicalResolutions(graph)
+  if (target.startsWith('pnpm-')) return projectedPnpmFlatResolutions(graph)
   if (!target.startsWith('yarn-berry-')) return undefined
 
   const projected = new Map<string, ResolutionCanonical | undefined>()
@@ -1186,7 +1204,10 @@ export function canonicalProjectionGraphSnapshot(
   contract: ConversionContract,
   overrides?: readonly OverrideConstraint[],
   workspaceNames?: ReadonlyMap<string, string>,
+  /** The graph that was written, when `graph` is what its output reads back as. */
+  source: Graph = graph,
 ): string {
+  const pnpmEdit = isPnpmEdit(source, target)
   // `registryFor` intentionally isn't threaded through this strict comparator:
   // generic StringifyOptions cannot carry it, while the direct classic
   // stringify API that can has no projection comparator. This is therefore
@@ -1198,12 +1219,10 @@ export function canonicalProjectionGraphSnapshot(
   const denoDeclarationRanges = denoDeclarationRangeProjections(graph, target)
   const projectedPeerDependencies = projectedDenoPeerDependencies(graph, denoDeclarationRanges)
   const projectedEdgeRanges = projectedDenoEdgeRanges(denoDeclarationRanges)
-  const projectedMetadataDrops = projectedConditionsMetadataDrops(
-    graph,
-    target,
-    projectedStructuralMetadataDrops(graph, target),
-  )
-  return canonicalGraphSnapshot(graph, contract, {
+  const projectedMetadataDrops = pnpmEdit
+    ? pnpmEditMetadataDrops(source, target)
+    : projectedConditionsMetadataDrops(graph, target, projectedStructuralMetadataDrops(graph, target))
+  const snapshot = canonicalGraphSnapshot(graph, contract, {
     overrides,
     workspaceNames,
     resolutions: projectedResolutions,
@@ -1211,11 +1230,36 @@ export function canonicalProjectionGraphSnapshot(
     metadataDrops: projectedMetadataDrops,
     peerDependencies: projectedPeerDependencies,
     edgeRanges: projectedEdgeRanges,
+    projectRangesOnly: pnpmEdit,
     nativeBerryWorkspaceRoot: target.startsWith('yarn-berry-'),
     ...(target.startsWith('npm-') || isBunTextFormat(target) ? { nativeRootFormat: target } : {}),
     berryChecksumCacheKey: targetProfile.capabilities.integrity === 'berry-zip'
       || targetProfile.capabilities.integrity === 'canonical',
     berryChecksumBareCacheKey: targetProfile.capabilities.integrity === 'canonical',
+  })
+  return pnpmEdit ? withoutSources(snapshot) : snapshot
+}
+
+const SOURCE_SUFFIX = /\+src=[0-9a-f]{16}/g
+
+/**
+ * A snapshot whose ids do not tell where a package comes from. An edit adds a package
+ * without that suffix, and the parser derives it from a tarball URL in the lock. The URL
+ * itself stays in the comparison. Where only the suffix keeps two packages apart, pnpm
+ * has one key for both, so the snapshot stays as it is and differs from what is read back.
+ */
+function withoutSources(snapshot: string): string {
+  const sections = JSON.parse(snapshot) as {
+    nodes: { id: string; source?: string }[]; edges: unknown[]; roots: string[]; tarballs: [string, unknown][]
+  }
+  const ids = sections.nodes.map(node => node.id.replace(SOURCE_SUFFIX, ''))
+  if (new Set(ids).size < ids.length) return snapshot
+  const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value).replace(SOURCE_SUFFIX, '')) as T
+  return JSON.stringify({
+    nodes: sortByStableJson(sections.nodes.map(({ source: _source, ...node }) => plain(node))),
+    edges: sortByStableJson(sections.edges.map(plain)),
+    roots: plain(sections.roots).sort(),
+    tarballs: plain(sections.tarballs).sort(([left], [right]) => left.localeCompare(right)),
   })
 }
 
@@ -1359,7 +1403,7 @@ function projectionOutputDiagnostics(
   const sourceSnapshot = canonicalProjectionGraphSnapshot(
     graph, target, 'project', comparisonOverrides, workspaceNames)
   const targetSnapshot = canonicalProjectionGraphSnapshot(
-    reparsed, target, 'project', comparisonOverrides, workspaceNames)
+    reparsed, target, 'project', comparisonOverrides, workspaceNames, graph)
   if (sourceSnapshot !== targetSnapshot) {
     debugSnapshotDelta(sourceSnapshot, targetSnapshot)
     if (overlayGaps.length === 0) {

@@ -155,7 +155,10 @@ describe('package metadata emitters', () => {
       engines: { node: '>=18' },
       cpu: ['x64'],
       os: ['linux'],
+      libc: ['glibc'],
+      deprecated: 'old',
       peerDependencies: { peer: '^1.0.0' },
+      peerDependenciesMeta: { peer: { optional: true } },
     }
     const output = expectStable('pnpm-v5', payload)
 

@@ -4,7 +4,7 @@
 // added, which edges were wired via find-up reuse, and which gaps the
 // caller's registry could not close.
 
-import type { Diagnostic, EdgeTriple, NodeId } from '../graph.ts'
+import type { Diagnostic, EdgeKind, EdgeTriple, NodeId } from '../graph.ts'
 
 export type CompletionDiagnosticCode =
   | 'COMPLETION_NODE_ADDED'
@@ -65,12 +65,15 @@ export function completionDescriptorResolutionShared(
   }
 }
 
-export function completionUnresolved(consumer: NodeId, depName: string, depRange: string): CompletionDiagnostic {
+export function completionUnresolved(
+  consumer: NodeId, depName: string, depRange: string, kind: EdgeKind,
+): CompletionDiagnostic {
   return {
     code:     'COMPLETION_UNRESOLVED',
     severity: 'warning',
     subject:  consumer,
     message:  `cannot resolve ${depName}@${depRange} for consumer ${consumer}`,
+    data:     { name: depName, range: depRange, kind },
   }
 }
 

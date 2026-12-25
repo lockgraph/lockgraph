@@ -602,21 +602,12 @@ describe('strict projection gate', () => {
     ['pnpm-v5', 'pnpm-v5.lock'],
     ['pnpm-v6', 'pnpm-v6.lock'],
     ['pnpm-v9', 'pnpm-v9.lock'],
-  ] as const)('strict-passes the %s native control before refusing minted bin metadata', (format, file) => {
+  ] as const)('writes the bin an edit adds to a %s lock as the mark pnpm has for it', (format, file) => {
     const control = parse(format, fixture(file))
-    expect(() => stringify(format, control)).not.toThrow()
+    expect(stringify(format, control)).not.toContain('hasBin')
 
-    const withMetadata = addMetadataToNativeControl(format, control, {
-      bin: { lodash: 'cli.js' },
-    })
-    const error = caught(format, withMetadata)
-    expect(error.code).toBe('IRREDUCIBLE_LOSS')
-    expect(error.losses).toContainEqual(expect.objectContaining({
-      class: 'inherent-meaningful',
-      feature: 'completeness-output-graph-mismatch',
-      diagnostic: expect.objectContaining({ code: 'COMPLETENESS_OUTPUT_GRAPH_MISMATCH' }),
-    }))
-    expect(error.losses?.some(loss => loss.feature === 'metadata:bin')).toBe(false)
+    const output = stringify(format, addMetadataToNativeControl(format, control, { bin: { lodash: 'cli.js' } }))
+    expect(output).toContain('hasBin: true')
   })
 
   it('still rejects platform metadata with no source Berry attribution', () => {

@@ -97,7 +97,20 @@ import {
   unresolvedDependencyData,
   unresolvedDependencyDeclarationsOf,
 } from '../recipe/unresolved-dependency.ts'
+import {
+  carryPnpmState,
+  currentPnpmState,
+  importerEdgeKey,
+  invalidatedPnpmState,
+  droppedEntryDiagnostics,
+  missingDependencyDiagnostics,
+  misboundPeerDiagnostics,
+  unusedPatchDiagnostics,
+  writtenResolutions,
+  type PnpmGraphState,
+} from './_pnpm-edited-state.ts'
 import { readYaml, emitYaml, flowMap, type YamlMap } from './_pnpm-yaml.ts'
+import { withStatePropagation, type StatePropagation } from './_state-propagation.ts'
 import {
   captureUnknownTopLevel,
   mergeUnknownTopLevel,
@@ -111,7 +124,6 @@ import {
   locatePnpmRootNode,
   normalizeLineEndings,
   inRecordedOrder,
-  prunePnpmSidecar,
   relativeImporterPath,
   resolveLinkPath,
   resolvePeerTargetById,
@@ -125,6 +137,13 @@ import {
   nativePnpmPeerId,
   resolvePnpmSourceTarget,
   recordedPnpmGitKeyIdentity,
+  captureUnmodeledFields,
+  MODELED_IMPORTER_KEYS,
+  unmodeledFields,
+  writeImporterFields,
+  pnpmPeerDependenciesMeta,
+  tarballOfRegistry,
+  type PnpmUnmodeledFields,
 } from './_pnpm-flat-core.ts'
 
 // === CONSTANTS ==============================================================
@@ -232,7 +251,11 @@ interface PnpmV5NodeSidecar {
   nativeName?: string
   nativeVersion?: string
   prepare?: boolean
+  registryTarball?: boolean
   peerDependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
+  /** The fields the model has no place for, as pnpm wrote them. */
+  unmodeled?: PnpmUnmodeledFields
   engines?: Record<string, string>
   hasBin?: boolean
   os?: string[]
@@ -241,6 +264,7 @@ interface PnpmV5NodeSidecar {
   requiresBuild?: boolean
   dev?: boolean
   optional?: boolean
+  transitivePeerDependencies?: string[]
   /** Verbatim workspace `link:` dependency slots keyed `${kind}\0${targetNodeId}`
    * → { declared slot name, raw `link:<dir>` locator }. Neither is derivable
    * from the target node: a pnpm lock names importer members by DIRECTORY, and
@@ -257,14 +281,12 @@ interface PnpmV5EdgeSidecar {
   specifier?: string
 }
 
-interface PnpmV5Sidecar {
-  rootId: string
+interface PnpmV5Sidecar extends PnpmGraphState<PnpmV5NodeSidecar, PnpmV5EdgeSidecar> {
   importerPaths: string[]
-  importerByPath: Map<string, string>
   /** Importer specifiers, keyed by importer path. */
   importerSpecifiers: Map<string, Record<string, string>>
-  nodes: Map<string, PnpmV5NodeSidecar>
-  importerEdges: Map<string, PnpmV5EdgeSidecar>
+  /** What an importer says beside its dependencies, such as `dependenciesMeta`. */
+  importerFields: Map<string, YamlMap>
   /** Cross-version settings stash (for PNPM_V5_SETTINGS_DROPPED). */
   inboundSettings?: PnpmV5SettingsCrossVersion
   /** Top-level `overrides:` block, verbatim (pnpm 6–7 carry + frozen-compare it). */
@@ -341,19 +363,20 @@ function rememberSidecar(graph: Graph, sidecar: PnpmV5Sidecar): void {
   sidecarByGraph.set(graph, sidecar)
 }
 
+const PNPM_V5_STATE_PROPAGATION: StatePropagation<PnpmV5Sidecar> = {
+  remember: rememberSidecar,
+  carry: carryPnpmState,
+}
+
 export function rebindAdapterState(
   source: Graph,
   target: Graph,
 ): Readonly<{ graph: Graph; invalidated: readonly string[] }> {
   const sidecar = sidecarByGraph.get(source)
   if (sidecar === undefined) return { graph: target, invalidated: [] }
-  const pruned = prunePnpmSidecar(sidecar, target)
-  rememberSidecar(target, pruned)
-  const invalidated = [
-    ...[...sidecar.nodes.keys()].filter(id => !pruned.nodes.has(id)),
-    ...[...sidecar.importerEdges.keys()].filter(key => !pruned.importerEdges.has(key)),
-  ].sort()
-  return { graph: target, invalidated }
+  // A target that mutations led to has the state they carried there.
+  if (!sidecarByGraph.has(target)) rememberSidecar(target, { ...sidecar, edited: true })
+  return { graph: target, invalidated: invalidatedPnpmState(sidecar, source, target) }
 }
 
 /**
@@ -439,19 +462,13 @@ export function optimize(
   graph: Graph,
   _options: PnpmV5OptimizeOptions = {},
 ): { graph: Graph; diagnostics: Diagnostic[] } {
-  const sidecar = sidecarByGraph.get(graph)
-  const result = optimizeUnreachable(graph, {
+  return optimizeUnreachable(graph, {
     seeds: Array.from(graph.roots()),
     compare: cmpStr,
     edgeSeparator: ' ',
     tarballInputs: node => ({ name: node.name, version: node.version, patch: node.patch, source: node.source }),
     skipMissingTarballs: true,
   })
-
-  if (result.graph !== graph && sidecar !== undefined) {
-    rememberSidecar(result.graph, prunePnpmSidecar(sidecar, result.graph))
-  }
-  return result
 }
 
 // === PARSE ==================================================================
@@ -503,7 +520,7 @@ function assertPnpmV5Version(normalized: string, yaml: YamlMap): void {
 function createPnpmV5ParseContext(yaml: YamlMap, options: PnpmV5ParseOptions): PnpmV5ParseContext {
   const sidecar: PnpmV5Sidecar = {
     rootId: '', importerPaths: [], importerByPath: new Map(),
-    importerSpecifiers: new Map(), nodes: new Map(), importerEdges: new Map(),
+    importerSpecifiers: new Map(), importerFields: new Map(), nodes: new Map(), importerEdges: new Map(),
     unknownTopLevel: captureUnknownTopLevel(yaml, TOP_LEVEL_ORDER),
   }
   if (yaml.overrides !== undefined && typeof yaml.overrides === 'object') {
@@ -607,6 +624,8 @@ function addPnpmV5ImporterEdges(context: PnpmV5ParseContext, layout: PnpmV5Impor
     if (!isPlainObject(importerEntry)) continue
     const specMap = isPlainObject(importerEntry.specifiers) ? importerEntry.specifiers : undefined
     capturePnpmV5ImporterSpecifiers(context, importerPath, specMap)
+    const fields = unmodeledFields(importerEntry, key => key === 'specifiers' || MODELED_IMPORTER_KEYS.has(key))
+    if (fields !== undefined) context.sidecar.importerFields.set(importerPath, fields)
     const edgeContext: PnpmV5ImporterEdgeContext = { parse: context, importerPath, srcId, specMap }
     for (const [kind, blockName] of [
       ['dep', 'dependencies'],
@@ -770,8 +789,9 @@ function sealPnpmV5Parse(context: PnpmV5ParseContext): Graph {
   for (const diagnostic of context.diagnostics) context.builder.diagnostic(diagnostic)
   try {
     const graph = context.builder.seal()
-    rememberSidecar(graph, context.sidecar)
-    return graph
+    const { registryFor } = context.options
+    return withStatePropagation(
+      graph, { ...context.sidecar, registryFor, parsedGraph: graph }, PNPM_V5_STATE_PROPAGATION)
   } catch (error) {
     if (error instanceof GraphError) {
       throw new LockfileError({
@@ -815,6 +835,8 @@ function addPackageNode(
     if (isPlainObject(pkgEntry.peerDependencies)) {
       nodeSc.peerDependencies = { ...(pkgEntry.peerDependencies as Record<string, string>) }
     }
+    const peerDependenciesMeta = pnpmPeerDependenciesMeta(pkgEntry.peerDependenciesMeta)
+    if (peerDependenciesMeta !== undefined) nodeSc.peerDependenciesMeta = peerDependenciesMeta
     if (isPlainObject(pkgEntry.engines)) {
       nodeSc.engines = { ...(pkgEntry.engines as Record<string, string>) }
     }
@@ -824,7 +846,11 @@ function addPackageNode(
     if (pkgEntry.requiresBuild === true) nodeSc.requiresBuild = true
     if (typeof pkgEntry.dev === 'boolean') nodeSc.dev = pkgEntry.dev
     if (typeof pkgEntry.optional === 'boolean') nodeSc.optional = pkgEntry.optional
+    if (Array.isArray(pkgEntry.transitivePeerDependencies)) {
+      nodeSc.transitivePeerDependencies = (pkgEntry.transitivePeerDependencies as string[]).slice()
+    }
   }
+  captureUnmodeledFields(nodeSc, pkgEntry, undefined)
   sidecar.nodes.set(nodeId, nodeSc)
 
   // pnpm-v5's sidecar is its own, so only pnpm-v5 output carries a verbatim integrity.
@@ -835,8 +861,13 @@ function addPackageNode(
   }, 'pnpm-v5') ?? {}
   const verbatim = verbatimPnpmIntegrity(pkgEntry, { name, version }, payload)
   if (verbatim !== undefined) nodeSc.verbatimIntegrity = verbatim
+  if (tarballOfRegistry(payload)) nodeSc.registryTarball = true
   if (nodeSc.peerDependencies !== undefined) {
     payload.peerDependencies = { ...nodeSc.peerDependencies }
+  }
+  if (nodeSc.peerDependenciesMeta !== undefined) {
+    payload.peerDependenciesMeta = Object.fromEntries(Object.entries(nodeSc.peerDependenciesMeta)
+      .map(([peerName, meta]) => [peerName, { ...meta }]))
   }
   if (Object.keys(payload).length > 0) {
     builder.setTarball({ name, version, source }, payload)
@@ -1002,7 +1033,7 @@ function createPnpmV5StringifyContext(
   options: PnpmV5StringifyOptions,
   internal: PnpmV5StringifyInternalOptions,
 ): PnpmV5StringifyContext {
-  const sidecar = sidecarByGraph.get(graph)
+  const sidecar = currentPnpmState<PnpmV5NodeSidecar, PnpmV5EdgeSidecar, PnpmV5Sidecar>(graph, sidecarByGraph.get(graph))
   return {
     graph, options, internal, sidecar,
     rootNode: locatePnpmRootNode(graph, sidecar),
@@ -1011,6 +1042,12 @@ function createPnpmV5StringifyContext(
 }
 
 function reportPnpmV5UnsupportedFeatures(context: PnpmV5StringifyContext): void {
+  for (const diagnostic of [
+    ...misboundPeerDiagnostics(context.graph, context.sidecar),
+    ...missingDependencyDiagnostics(context.graph, context.sidecar),
+    ...droppedEntryDiagnostics(context.graph, context.sidecar),
+    ...unusedPatchDiagnostics(context.graph, context.sidecar),
+  ]) context.emitDiagnostic(diagnostic)
   const warnedPatches = new Set<string>()
   for (const node of context.graph.nodes()) {
     if (node.patch !== undefined && !warnedPatches.has(node.id)) {
@@ -1286,13 +1323,15 @@ function nodeIdToDependencyValue(node: Node): string {
 // edge in a v5 `dependencies` / `specifiers` / inline-transitive block. A
 // plain dep is `<dst.name>: <version>[_<peer>@v]` (pnpm-v5's bare encoding);
 // an npm-aliased dep (`edge.attrs.alias` set) keys by the alias descriptor and
-// values the CANONICAL `<dst.name>@<version>[_<peer>@v]`, the form parse's
-// resolveAliasedDependencyTarget reconstructs (`pnpm-v5.ts:771-792`).
-function aliasedDependencySlot(edge: Edge, dst: Node): { key: string; value: string } {
-  const bareValue = nodeIdToDependencyValue(dst)
+// values the target's `packages` key, `/<dst.name>/<version>[_<peer>@v]`.
+function aliasedDependencySlot(
+  edge: Edge,
+  dst: Node,
+  sidecar: PnpmV5Sidecar | undefined,
+): { key: string; value: string } {
   const alias = edge.attrs?.alias
-  if (alias === undefined) return { key: dst.name, value: bareValue }
-  return { key: alias, value: `${dst.name}@${bareValue}` }
+  if (alias === undefined) return { key: dst.name, value: nodeIdToDependencyValue(dst) }
+  return { key: alias, value: packagesKeyForNode(dst, sidecar) }
 }
 
 function buildImporterEntry(
@@ -1322,30 +1361,27 @@ function buildImporterEntry(
     const dst = graph.getNode(edge.dst)
     if (dst === undefined) continue
     const isWorkspaceTarget = dst.workspacePath !== undefined && dst.workspacePath !== ''
-    const edgeKey = `${edge.src}\0${edge.kind}\0${edge.dst}\0${edge.attrs?.alias ?? ''}`
-    const edgeSc = sidecar?.importerEdges.get(edgeKey)
+    const edgeSc = sidecar?.importerEdges.get(importerEdgeKey(edge))
 
     // INV-RESOLVE — key both `specifiers` and the dep block by the
     // DESCRIPTOR segment (alias when set, else the package name) and emit the
-    // CANONICAL `<name>@<version>` dep value for an alias. pnpm-v5 keys both
+    // target's `packages` key as the value for an alias. pnpm-v5 keys both
     // maps by the descriptor (`react-is-cjs:` in both), so an npm-aliased dep
     // must emit under the alias slot, not `dst.name`. The `importerEdges`
     // sidecar key now carries the alias slot, so an aliased and a direct edge to
     // the SAME node no longer collide — each reads back its OWN descriptor (a
     // plain `react` no longer inherits an `react-alias: npm:react@…` descriptor).
-    // The per-edge preference below still computes the aliased canonical
-    // `<name>@<version>` value; non-aliased edges keep the capture verbatim.
-    const slot = aliasedDependencySlot(edge, dst)
+    // Non-aliased edges keep the captured value verbatim.
+    const slot = aliasedDependencySlot(edge, dst, sidecar)
     const isAliased = edge.attrs?.alias !== undefined
     const emittedSlot = isWorkspaceTarget
       ? (edgeSc?.slot ?? workspaceNames?.get(dst.id) ?? dst.name)
       : slot.key
     const range = edge.attrs?.range
     const specifierFromSidecar = importerSpecs?.[emittedSlot]
-    const captureIsAliasConsistent = edgeSc?.resolvedVersion?.startsWith(`${dst.name}@`) === true
     const declaredSpecifier = isAliased
       ? (range ?? specifierFromSidecar ?? edgeSc?.specifier ?? dst.version)
-      : (edgeSc?.specifier ?? specifierFromSidecar ?? range ?? dst.version)
+      : (edgeSc?.specifier ?? range ?? specifierFromSidecar ?? dst.version)
     const override = overrides === undefined
       ? undefined
       : governingOverrideFor(
@@ -1357,9 +1393,7 @@ function buildImporterEntry(
     const specifier = override?.to ?? declaredSpecifier
     const version = isWorkspaceTarget
       ? `link:${relativeImporterPath(importerPath, dst.workspacePath ?? dst.name)}`
-      : isAliased
-        ? (captureIsAliasConsistent ? edgeSc!.resolvedVersion! : slot.value)
-        : (edgeSc?.resolvedVersion ?? slot.value)
+      : isAliased ? slot.value : (edgeSc?.resolvedVersion ?? slot.value)
 
     blocks[edge.kind][emittedSlot] = version
     specifiers[emittedSlot] = specifier
@@ -1380,15 +1414,9 @@ function buildImporterEntry(
     specifiers[declaration.name] = declaration.descriptor
   }
 
-  if (Object.keys(specifiers).length > 0) {
-    entry.specifiers = sortRecord(specifiers) as YamlMap
-  } else if (importerSpecs !== undefined && Object.keys(importerSpecs).length > 0) {
-    // Empty edge set but importer had declared specifiers — preserve them.
-    entry.specifiers = sortRecord(importerSpecs) as YamlMap
-  } else {
-    // Always emit `specifiers: {}` for non-root importers when empty
-    // (root single-importer collapsed-root handles its own emit).
-  }
+  // Without a dependency left to describe, the lock keeps the specifiers it declared.
+  const declared = Object.keys(specifiers).length > 0 || sidecar?.edited === true ? specifiers : importerSpecs
+  entry.specifiers = sortRecord(declared ?? {}) as YamlMap
 
   for (const [kind, blockName] of [
     ['dep', 'dependencies'],
@@ -1400,6 +1428,7 @@ function buildImporterEntry(
       entry[blockName] = sortRecord(block) as YamlMap
     }
   }
+  writeImporterFields(entry, sidecar?.importerFields.get(importerPath))
 
   return entry
 }
@@ -1419,8 +1448,9 @@ function buildPackageEntry(
     && (nativeResolution.startsWith('http://')
       || nativeResolution.startsWith('https://'))
   const derivedPnpm = derivePnpmResolutionFromCanonical(tarball?.resolution)
+  const nodeSc = sidecar?.nodes.get(representative.id)
   if (tarball !== undefined) {
-    const resolution: YamlMap = {}
+    const resolution: YamlMap = { ...nodeSc?.unmodeled?.resolution }
     const integ = integrityForEmit(
       emitSriForRegistry(tarball.integrity, nativeResolution),
       representative,
@@ -1428,7 +1458,7 @@ function buildPackageEntry(
     )
     if (integ !== undefined) resolution.integrity = integ
     if (nativeIsPnpmUrl) resolution.tarball = stripRegistrySha1Fragment(nativeResolution!)
-    else if (derivedPnpm?.tarball !== undefined) resolution.tarball = derivedPnpm.tarball
+    else if (derivedPnpm?.tarball !== undefined && nodeSc?.registryTarball !== true) resolution.tarball = derivedPnpm.tarball
     else if (derivedPnpm?.directory !== undefined) {
       resolution.directory = derivedPnpm.directory
       resolution.type = 'directory'
@@ -1442,7 +1472,6 @@ function buildPackageEntry(
     entry.resolution = flowMap({ directory: derivedPnpm.directory, type: 'directory' })
   }
 
-  const nodeSc = sidecar?.nodes.get(representative.id)
   if (nodeSc?.nativeName !== undefined) entry.name = nodeSc.nativeName
   if (nodeSc?.nativeVersion !== undefined) entry.version = nodeSc.nativeVersion
   if (nodeSc?.prepare !== undefined) entry.prepare = nodeSc.prepare
@@ -1451,14 +1480,23 @@ function buildPackageEntry(
   } else if (tarball?.engines !== undefined && Object.keys(tarball.engines).length > 0) {
     entry.engines = flowMap({ ...tarball.engines })
   }
+  if (tarball?.deprecated !== undefined && tarball.deprecated !== '') entry.deprecated = tarball.deprecated
   if (nodeSc?.hasBin === true) entry.hasBin = true
   const os = nodeSc?.os ?? tarball?.os
   const cpu = nodeSc?.cpu ?? tarball?.cpu
   if (os !== undefined && os.length > 0) entry.os = os.slice()
   if (cpu !== undefined && cpu.length > 0) entry.cpu = cpu.slice()
+  if (tarball?.libc !== undefined && tarball.libc.length > 0) entry.libc = tarball.libc.slice()
+  Object.assign(entry, nodeSc?.unmodeled?.entry)
   const peerDependencies = nodeSc?.peerDependencies ?? tarball?.peerDependencies
   if (peerDependencies !== undefined && Object.keys(peerDependencies).length > 0) {
     entry.peerDependencies = sortRecord(peerDependencies) as YamlMap
+  }
+  const optionalPeers = Object.entries(nodeSc?.peerDependenciesMeta ?? tarball?.peerDependenciesMeta ?? {})
+    .filter(([, meta]) => meta.optional === true)
+  if (optionalPeers.length > 0) {
+    entry.peerDependenciesMeta = sortRecord(Object.fromEntries(optionalPeers
+      .map(([peerName]) => [peerName, { optional: true }]))) as YamlMap
   }
 
   // Inline transitive dependencies.
@@ -1480,7 +1518,7 @@ function buildPackageEntry(
     const block = blocks[edge.kind]!
     // INV-RESOLVE — alias slot keying + canonical value (see
     // buildImporterEntry / aliasedDependencySlot).
-    const slot = aliasedDependencySlot(edge, dst)
+    const slot = aliasedDependencySlot(edge, dst, sidecar)
     block[slot.key] = slot.value
   }
   blocks.dep = mergeUnresolvedDependencyDeclarations(
@@ -1508,9 +1546,13 @@ function buildPackageEntry(
 
   // Build / dev / optional per-entry flags. Absence of `requiresBuild` stays
   // absence; the bit is native lock state, not derivable graph metadata.
+  if (nodeSc?.transitivePeerDependencies !== undefined) {
+    entry.transitivePeerDependencies = nodeSc.transitivePeerDependencies.slice()
+  }
   if (nodeSc?.requiresBuild === true) entry.requiresBuild = true
-  const dev = nodeSc?.dev ?? false
-  entry.dev = dev
+  // pnpm leaves the flag out of what both development and production need.
+  const dev = nodeSc === undefined ? false : nodeSc.dev
+  if (dev !== undefined) entry.dev = dev
   if (nodeSc?.optional === true) entry.optional = true
 
   return entry
@@ -1824,13 +1866,14 @@ export function resolveDependencyTarget(
   return resolvePnpmSourceTarget(seenIds, bare)
 }
 
-/** pnpm v5 npm-alias variant: rawValue carries `<target>@<version>` rather than a bare version. */
+/** pnpm v5 npm-alias variant: rawValue is the target's `packages` key rather than a bare
+ * version. lockgraph up to 0.10 wrote `<target>@<version>`, which is still read. */
 export function resolveAliasedDependencyTarget(
   seenIds: Set<string>,
   rawValue: string,
   nativeIds?: ReadonlyMap<string, string>,
 ): string | undefined {
-  const native = rawValue.startsWith('github.com/') ? nativeIds?.get(rawValue) : undefined
+  const native = rawValue.startsWith('github.com/') || rawValue.startsWith('/') ? nativeIds?.get(rawValue) : undefined
   if (native !== undefined) return native
   if (rawValue.indexOf('@', 1) <= 0) return undefined
   // Split at last `@` to peel target name + version (peer-tail handled
@@ -1850,4 +1893,9 @@ export function resolveAliasedDependencyTarget(
   if (exact !== undefined) return exact
   const bare = `${targetName}@${peeled.version}`
   return resolvePnpmSourceTarget(seenIds, bare)
+}
+
+/** What an edited lock reads back as where its output leaves a tarball unsaid. */
+export function projectedCanonicalResolutions(graph: Graph): ReadonlyMap<string, ResolutionCanonical> {
+  return writtenResolutions(graph, currentPnpmState<PnpmV5NodeSidecar, PnpmV5EdgeSidecar, PnpmV5Sidecar>(graph, sidecarByGraph.get(graph)))
 }

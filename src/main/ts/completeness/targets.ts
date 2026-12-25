@@ -175,8 +175,7 @@ function pnpm(
   })
 }
 
-const pnpmV5Metadata = metadata('engines', 'bin', 'cpu', 'os', 'peerDependencies')
-const pnpmModernMetadata = metadata(
+const pnpmMetadata = metadata(
   'engines',
   'bin',
   'deprecated',
@@ -187,7 +186,10 @@ const pnpmModernMetadata = metadata(
   'peerDependenciesMeta',
 )
 
-const pnpmV6 = pnpm(true, true, true, 'manifest', false, pnpmModernMetadata)
+// v13 has no place for deprecation messages.
+const pnpmV13Metadata = new Set([...pnpmMetadata].filter(field => field !== 'deprecated'))
+
+const pnpmV6 = pnpm(true, true, true, 'manifest', false, pnpmMetadata)
 
 const bunText = capabilities({
   edgeKinds: edges('dep', 'dev', 'optional', 'peer'),
@@ -331,13 +333,13 @@ function pnpmV5(
 ): { capabilities: Readonly<ResolvedTargetCapabilities>; ambiguous: readonly TargetCapability[] } {
   if (version === undefined) {
     return {
-      capabilities: pnpm(false, false, false, 'manifest', false, pnpmV5Metadata),
+      capabilities: pnpm(false, false, false, 'manifest', false, pnpmMetadata),
       ambiguous: ['lockOverridesCarrier', 'comparesOverridesInFrozen'],
     }
   }
   const carriesOverrides = version.major >= 6
   return {
-    capabilities: pnpm(false, carriesOverrides, carriesOverrides, 'manifest', false, pnpmV5Metadata),
+    capabilities: pnpm(false, carriesOverrides, carriesOverrides, 'manifest', false, pnpmMetadata),
     ambiguous: [],
   }
 }
@@ -363,6 +365,7 @@ function npmV2(
 
 function pnpmV9(
   version: ManagerVersion | undefined,
+  metadataFields: ReadonlySet<PackageMetadataField> = pnpmMetadata,
 ): { capabilities: Readonly<ResolvedTargetCapabilities>; ambiguous: readonly TargetCapability[] } {
   const catalogs = version === undefined
     ? false
@@ -376,7 +379,7 @@ function pnpmV9(
   }
   if (version === undefined) ambiguous.push('overridesConfigLocation')
   return {
-    capabilities: pnpm(true, true, true, configLocation, catalogs, pnpmModernMetadata),
+    capabilities: pnpm(true, true, true, configLocation, catalogs, metadataFields),
     ambiguous,
   }
 }
@@ -402,7 +405,7 @@ function resolvedCapabilities(
     case 'pnpm-v6': return { capabilities: pnpmV6, ambiguous: [] }
     case 'pnpm-v9': return pnpmV9(version)
     // Every pnpm that writes v13 has the features a v9 target must ask about.
-    case 'pnpm-v13': return pnpmV9(version ?? { major: 12 })
+    case 'pnpm-v13': return pnpmV9(version ?? { major: 12 }, pnpmV13Metadata)
     case 'bun-text': return { capabilities: bunText, ambiguous: [] }
     case 'bun-text-v2': return { capabilities: bunTextV2, ambiguous: [] }
     case 'deno-v2':

@@ -20,6 +20,7 @@
 
 import { createHash } from 'node:crypto'
 import { Buffer } from 'node:buffer'
+import semver from 'semver'
 
 const CANONICAL_HASH_RE = /^[0-9a-f]{128}$/
 const SENTINEL_RE       = /^unresolved-[0-9a-f]{64}$/
@@ -81,6 +82,20 @@ export function isSentinelPatch(s: string): boolean {
 export function isHashedPeerSetToken(seg: string): boolean {
   if (seg.startsWith('patch_hash=')) return false
   return HASHED_PEER_SET_RE.test(seg)
+}
+
+/**
+ * The `(patch_hash=…)` group that pnpm puts into the id of a patched package, or ''.
+ * `patches` is the `patchedDependencies` block. pnpm applies the patch of the exact
+ * version, else of a range that has it, else of the name.
+ */
+export function pnpmPatchGroup(name: string, version: string, patches: Readonly<Record<string, unknown>> | undefined): string {
+  if (patches === undefined) return ''
+  const range = Object.keys(patches).find(key =>
+    key.startsWith(`${name}@`) && semver.satisfies(version, key.slice(name.length + 1), { includePrerelease: true }))
+  const patch = patches[`${name}@${version}`] ?? patches[range ?? name]
+  const hash = typeof patch === 'object' && patch !== null ? (patch as { hash?: unknown }).hash : patch
+  return typeof hash === 'string' ? `(patch_hash=${hash})` : ''
 }
 
 /**

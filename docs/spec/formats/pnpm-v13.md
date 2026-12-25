@@ -179,6 +179,8 @@ exceptions:
 - `autoDedupe`, `dedupeInjectedDeps`, `dedupePeerDependents` and `linkWorkspacePackages`
   are left out of `pnpm-v9`, as pnpm does by default. Converting back gives the defaults.
 
+Recorded state also stays [after an edit](./pnpm-v9.md#after-an-edit).
+
 ## Fixtures
 
 Locks written by pnpm 12.30.1 for the shared scenarios, and one scenario of its own with

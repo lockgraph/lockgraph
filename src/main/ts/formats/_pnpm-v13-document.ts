@@ -9,6 +9,7 @@
 
 import { LockfileError } from '../api/errors.ts'
 import semver from 'semver'
+import { pnpmPatchGroup } from '../recipe/patch.ts'
 import { readYaml, type YamlMap } from './_pnpm-yaml.ts'
 import {
   isAliasReference,
@@ -324,18 +325,10 @@ function peerRulesOf(packages: Json, settings: Json, patches: Json, peerHashes: 
   }
 }
 
-/** pnpm applies the patch of the exact version, else of a matching range, else of the name. */
 function patchGroupOf(packageKey: string, entry: Json, patches: Json): string {
   const name = packageNameOf(packageKey)
   const version = typeof entry.version === 'string' ? entry.version : packageKey.slice(name.length + 1)
-  let found = patches[`${name}@${version}`]
-  if (found === undefined) {
-    const range = Object.keys(patches).find(key =>
-      packageNameOf(key) === name && key !== name && semver.satisfies(version, key.slice(name.length + 1), { includePrerelease: true }))
-    found = patches[range ?? name]
-  }
-  const hash = isMap(found) ? found.hash : found
-  return typeof hash === 'string' ? `(patch_hash=${hash})` : ''
+  return pnpmPatchGroup(name, version, patches)
 }
 
 // === READ: V13 → V9 =========================================================

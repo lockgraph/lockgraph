@@ -56,29 +56,24 @@ const BUN = JSON.stringify({
 }, null, 2)
 
 describe('strict mutation sidecar containment', () => {
-  it.each([
-    ['pnpm-v9', PNPM_V9],
-    ['pnpm-v5', PNPM_V5],
-  ] as const)('%s rejects a public mutation after native replay state is detached', (format, input) => {
-    const error = strictError(format, input)
-    expect(error.code).toBe('IRREDUCIBLE_LOSS')
-    expect(error.losses?.some(loss => loss.feature === 'adapter-state')).toBe(true)
-    expect(error.message).toContain('adapter state')
+  it('refuses a changed npm graph, whose adapters do not carry their state', () => {
+    for (const format of ['npm-1', 'npm-2', 'npm-3'] as const) {
+      const error = strictError(format, fixture(`simple/${format}.lock`))
+      expect(error.code).toBe('IRREDUCIBLE_LOSS')
+      expect(error.losses?.some(loss => loss.feature === 'adapter-state')).toBe(true)
+      expect(error.message).toContain('adapter state')
+    }
   })
 
-  it('covers every non-propagating public adapter, not only the two carrier repros', () => {
-    const fixtures: Array<[FormatId, string]> = [
-      ['npm-1', fixture('simple/npm-1.lock')],
-      ['npm-2', fixture('simple/npm-2.lock')],
-      ['npm-3', fixture('simple/npm-3.lock')],
-      ['pnpm-v5', fixture('simple/pnpm-v5.lock')],
-      ['pnpm-v6', fixture('simple/pnpm-v6.lock')],
-      ['pnpm-v9', fixture('simple/pnpm-v9.lock')],
-    ]
-    for (const [format, input] of fixtures) {
-      const error = strictError(format, input)
-      expect(error.losses?.some(loss => loss.feature === 'adapter-state')).toBe(true)
-    }
+  it.each([
+    ['pnpm-v5', PNPM_V5],
+    ['pnpm-v5', fixture('simple/pnpm-v5.lock')],
+    ['pnpm-v6', fixture('simple/pnpm-v6.lock')],
+    ['pnpm-v9', PNPM_V9],
+    ['pnpm-v9', fixture('simple/pnpm-v9.lock')],
+    ['pnpm-v13', stringify('pnpm-v13', parse('pnpm-v9', fixture('simple/pnpm-v9.lock')), { strict: false })],
+  ] as const)('carries what a %s lock records across a mutation', (format, input) => {
+    expect(stringify(format, harmlessMutation(format, input))).toBe(stringify(format, parse(format, input)))
   })
 
   it('leaves parse → stringify untouched and preserves all demonstrated carriers', () => {
@@ -97,14 +92,12 @@ describe('strict mutation sidecar containment', () => {
 
   it('keeps strict:false as an explicit, diagnosed loss escape hatch', () => {
     const diagnostics: string[] = []
-    const output = stringify('pnpm-v9', harmlessMutation('pnpm-v9', PNPM_V9), {
+    const input = fixture('simple/npm-3.lock')
+    const output = stringify('npm-3', harmlessMutation('npm-3', input), {
       strict: false,
       onDiagnostic: diagnostic => diagnostics.push(diagnostic.code),
     })
-    expect(output).not.toContain('dedupePeers: true')
-    expect(output).not.toContain('packageExtensionsChecksum')
-    expect(output).not.toContain('pnpmfileChecksum')
-    expect(output).not.toContain('overrides:')
+    expect(JSON.parse(output).lockfileVersion).toBe(3)
     expect(diagnostics).toContain('COMPLETENESS_ADAPTER_STATE_LOST')
     expect(diagnostics).toContain('PROJECTION_LOSS')
   })

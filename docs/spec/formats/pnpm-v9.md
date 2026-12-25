@@ -331,9 +331,8 @@ reports `PNPM_ONLY_STATE_DROPPED`; pnpm 8 refuses a lock of two documents.
 
 ### Fields kept without being modelled
 
-Written back in pnpm output, for as long as the project or package is there. Like all
-recorded state, they do not survive `modify`: its output is refused by default, and with
-`strict: false` they are lost (`COMPLETENESS_ADAPTER_STATE_LOST`).
+Written back in pnpm output, for as long as the project or package is there, also after
+[an edit](#after-an-edit).
 
 - fields of an importer beside its dependencies, such as `dependenciesMeta` and
   `publishDirectory` (`PNPM_ONLY_STATE_DROPPED` for another manager);
@@ -342,6 +341,59 @@ recorded state, they do not survive `modify`: its output is refused by default, 
 - `libc` written as a string instead of a list, as some manifests have it.
 
 The fields of an importer are written in alphabetical order, as pnpm 10 and later do.
+
+### After an edit
+
+`modify`, `complete` and `graph.mutate` keep what the lock records: settings, checksums,
+overrides, catalogs, the boot document and the fields above. This holds for every pnpm
+format. The writer brings up to date only what the edit changes:
+
+- the version of a catalog entry follows the package that its users resolve to;
+- `optional`, `transitivePeerDependencies` and, in v5 and v6, `dev` follow from the
+  tree. An entry keeps the recorded value unless the edit gives it another one;
+- the entry of a new package has the fields that pnpm takes from its manifest. `bin`
+  becomes `hasBin: true`, and an engine of any version is left out. Funding, license and
+  the `workspaces` list have no place in the lock, so they are left out without a loss;
+- the tarball URL of a new package is left out when the registry has it there, unless the
+  lock was written with `lockfileIncludeTarballUrl`.
+
+When a package that others bind as a peer moves to another version, the ids of those
+others follow: `kit@1.0.0(host@1.0.0)` becomes `kit@1.0.0(host@1.1.0)`. A peer that
+nothing binds any more leaves the id.
+
+lockgraph does not resolve peers. Where pnpm would bind a peer that the edited graph does
+not, the output is refused, and `PNPM_PEER_MISBOUND` names the package and the peers.
+This happens when only the new version declares the peer, or when the edit removes the
+package that provided it. An install from such a lock would succeed, but give the package
+a wrong peer or none.
+
+Output is also refused, because an install from it would fail or leave something out, where
+
+- the project does not allow the new version (`PNPM_RANGE_UNSATISFIED`). pnpm 10 and later
+  compare the version of each dependency of the project with its recorded range, which is
+  that of an override where one applies. Change either in the same edit: `removeDependency`
+  and `addDependency` with the new range, or `overrides` when writing.
+  pnpm 7 and 8 do not compare them, so v5 and v6 output does not either;
+- a dependency of the new version could not be resolved (`PNPM_DEPENDENCY_MISSING`). One on a
+  URL or a repository stays as it is while the new version declares it the same way;
+- the lock had an entry that could not be read (`PNPM_ENTRY_DROPPED`), which happens to a
+  package from a directory (`file:<directory>`) in v5 and v6.
+
+What `pinOverride` pins goes into `overrides`. A patch follows its package: the ids of new
+instances have the `patch_hash` of the entry in `patchedDependencies` that applies. When no
+package is left for a patch of an exact version, `PNPM_PATCH_UNUSED` says so. A frozen
+install then goes on without the patch, and any other one stops.
+
+A [hashed peer set](#peer-virtualisation-in-snapshot-keys-node-identity) keeps its old hash when a package in
+it moves. pnpm accepts that. If the set also has a workspace package, the lock no longer
+proves which, and the output is refused.
+
+> **Measured** · pnpm 7.33.7, 8.15.9, 10.34.10, 12.30.1 and its v13 lock · 2026-12-24 ·
+> bumps of one package in generated projects with aliases, catalogs, workspaces and
+> cycles of peers. Every output passes a frozen install that passes for the lock before
+> the bump. Without peers, the entries hold what pnpm itself writes, except for
+> `requiresBuild` in some entries of pnpm 7 and 8. Full installs of locks with patches
+> apply them in pnpm 8, 10 and 12.
 
 `overrides` keep the order they were recorded in; pnpm writes them as configured.
 

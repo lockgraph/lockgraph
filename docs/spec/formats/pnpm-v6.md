@@ -106,6 +106,12 @@ Compared to v5:
   A dependency range that looks numeric (`'8'`) must stay quoted or a frozen
   install rejects the lock — see the
   [pnpm-v5 rule](./pnpm-v5.md#numeric-looking-scalars-carry-a-yaml-type).
+- The value of a dependency under an alias is the key of the package, with its leading
+  slash: `al: /leaf@1.0.0`. [pnpm-v9](./pnpm-v9.md#npm-aliases) has no slash there.
+- The id of a patched package has its `patch_hash` before the peers, as in
+  `/kit@1.0.0(patch_hash=…)(host@1.0.0)`. Unlike in v9, the ids of the packages that bind it
+  as a peer do not repeat the hash. Its entry has `patched: true`.
+- What the lock records stays [after an edit](./pnpm-v9.md#after-an-edit).
 - Package ids switch from `/<name>/<ver>` to `/<name>@<ver>` (and
   `/<name>@<ver>(peer@x)` for virtualised). Easier to read; trivial to migrate.
 - `importers.<path>.dependencies.<name>` is now an object `{specifier, version}`

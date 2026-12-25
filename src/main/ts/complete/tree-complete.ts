@@ -606,6 +606,7 @@ async function resolveDependency(
         dependency.nodeId,
         dependency.depName,
         dependency.depRange,
+        dependency.kind,
       ))
   return undefined
 }

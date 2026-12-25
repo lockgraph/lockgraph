@@ -336,7 +336,7 @@ describe('modify/replaceVersion', () => {
           async packument() { return undefined },
           async resolve(name, range) {
             if (name === 'react-dom' && range === '18.0.1') {
-              return { name: 'react-dom', version: '18.0.1' }
+              return { name: 'react-dom', version: '18.0.1', peerDependencies: { react: '^18.0.0' } }
             }
             return undefined
           },

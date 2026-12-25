@@ -85,6 +85,7 @@ import {
 import {
   hashAndNormalizeBytes as patchHashAndNormalizeBytes,
   isHashedPeerSetToken,
+  pnpmPatchGroup,
   sentinelHashOf as patchSentinelHashOf,
 } from '../recipe/patch.ts'
 import {
@@ -99,6 +100,20 @@ import {
 } from '../recipe/unresolved-dependency.ts'
 import { readWorkspaceFileBytes } from './_path.ts'
 import { optimizeUnreachable } from './_optimize.ts'
+import {
+  carryPnpmState,
+  currentPnpmState,
+  importerEdgeKey,
+  invalidatedPnpmState,
+  droppedEntryDiagnostics,
+  missingDependencyDiagnostics,
+  misboundPeerDiagnostics,
+  unsatisfiedRangeDiagnostics,
+  unusedPatchDiagnostics,
+  writtenResolutions,
+  type PnpmGraphState,
+} from './_pnpm-edited-state.ts'
+import { withStatePropagation, type StatePropagation } from './_state-propagation.ts'
 import { readV13, writeV13 } from './_pnpm-v13-document.ts'
 import { readYaml, emitYaml, flowMap, quoted, withoutYamlStyle, type YamlMap } from './_pnpm-yaml.ts'
 import {
@@ -251,6 +266,16 @@ export interface PnpmWorkspacePeerProjection {
   readonly conflicts: readonly Readonly<PnpmWorkspacePeerConflict>[]
 }
 
+/** What an id written for pnpm has beside the graph's own. */
+interface PnpmNativeIds extends PnpmWorkspacePeerProjection {
+  /** The `(patch_hash=…)` group of `name@version`, or ''. */
+  readonly patchGroup: (packageId: string) => string
+  /** v9 on: an id names the patches of its peers too. */
+  readonly namesPeerPatches: boolean
+  /** The key pnpm gave the package, while it is still the same one. */
+  readonly recordedKey: (id: NodeId) => string | undefined
+}
+
 export interface PnpmFamilyStringifyInternalOptions {
   readonly workspacePeerProjection?: PnpmWorkspacePeerProjection
   readonly workspacePeerEvidence?: PnpmWorkspacePeerProjectionEvidence
@@ -296,6 +321,7 @@ export interface PnpmNodeSidecar {
   nativeName?: string
   prepare?: boolean
   gitHosted?: boolean
+  registryTarball?: boolean
   /** The `resolution.integrity` value as written, when the canonical model
    * cannot reproduce it (a member with no parseable hash). In a registry entry
    * it is the whole resolution, so the writer puts it back while it applies. */
@@ -329,9 +355,8 @@ export interface PnpmNodeSidecar {
    * to populate pending builds; it is not derivable from other metadata. v9
    * producers do not write it in either native section. */
   requiresBuild?: boolean
-  /** v9 snapshots extras — preserved across versions for round-trip stability. */
   transitivePeerDependencies?: string[]
-  /** v6-only: per-entry dev flag. Treated as `false` if absent. */
+  /** v6-only: pnpm writes it for a package only production or only development needs. */
   dev?: boolean
   /** Per-entry `optional` bit, captured from whichever entry is the generation's
    * AUTHORITATIVE RESOLVED-TREE record: `snapshots[key]` on v9, `packages[key]`
@@ -361,15 +386,11 @@ export interface PnpmEdgeSidecar {
   specifier?: string
 }
 
-export interface PnpmSidecar {
-  rootId: string
+export interface PnpmSidecar extends PnpmGraphState<PnpmNodeSidecar, PnpmEdgeSidecar> {
   /** The version of the lockfile this state was read from. */
   lockfileVersion?: string
   settings: PnpmSettings
   importerPaths: string[]
-  importerByPath: Map<string, string>
-  nodes: Map<string, PnpmNodeSidecar>
-  importerEdges: Map<string, PnpmEdgeSidecar>
   /** Workspace-peer attribution keyed `${ownerNodeId}\0${workspaceNodeId}` →
    * { published name, original `+`-encoded locator }, used to reconstruct the native
    * locator at emit. Keyed by owner because `resolveWorkspacePeerId` collapses a
@@ -577,19 +598,20 @@ export function rebindAdapterState(
 ): Readonly<{ graph: Graph; invalidated: readonly string[] }> {
   const sidecar = sidecarByGraph.get(source)
   if (sidecar === undefined) return { graph: target, invalidated: [] }
-  const pruned = prunePnpmSidecar(sidecar, target)
-  rememberSidecar(target, pruned)
-  const invalidated = [
-    ...[...sidecar.nodes.keys()].filter(id => !pruned.nodes.has(id)),
-    ...[...sidecar.importerEdges.keys()].filter(key => !pruned.importerEdges.has(key)),
-  ].sort()
-  return { graph: target, invalidated }
+  // A target that mutations led to has the state they carried there.
+  if (!sidecarByGraph.has(target)) rememberSidecar(target, { ...sidecar, edited: true })
+  return { graph: target, invalidated: invalidatedPnpmState(sidecar, source, target) }
 }
 
 const sidecarByGraph = new WeakMap<Graph, PnpmSidecar>()
 
 function rememberSidecar(graph: Graph, sidecar: PnpmSidecar): void {
   sidecarByGraph.set(graph, sidecar)
+}
+
+const PNPM_STATE_PROPAGATION: StatePropagation<PnpmSidecar> = {
+  remember: rememberSidecar,
+  carry: carryPnpmState,
 }
 
 // === API ====================================================================
@@ -631,7 +653,7 @@ export function stringifyFamily(
   internal: PnpmFamilyStringifyInternalOptions = {},
 ): string {
   const context = createPnpmStringifyContext(graph, profile, options, internal)
-  emitPnpmWorkspacePeerDiagnostics(context)
+  emitPnpmPeerDiagnostics(context)
   overlayPnpmStringifyOverrides(context)
   classifyPnpmStringifyNodes(context)
   writePnpmStringifyMetadata(context)
@@ -668,25 +690,19 @@ export function optimizeFamily(
   _profile: PnpmLayoutProfile,
   _options: PnpmFamilyOptimizeOptions = {},
 ): { graph: Graph; diagnostics: Diagnostic[] } {
-  const sidecar = sidecarByGraph.get(graph)
   // Seed every workspace node, not just in-degree-0 `roots`: an incoming `peer` edge
   // raises a workspace's in-degree, so `roots` alone no longer anchors it.
   const seeds = new Set(graph.roots())
   for (const node of graph.nodes()) {
     if (node.workspacePath !== undefined) seeds.add(node.id)
   }
-  const result = optimizeUnreachable(graph, {
+  return optimizeUnreachable(graph, {
     seeds: Array.from(seeds),
     compare: cmpStr,
     edgeSeparator: ' ',
     tarballInputs: node => ({ name: node.name, version: node.version, patch: node.patch, source: node.source }),
     skipMissingTarballs: true,
   })
-
-  if (result.graph !== graph && sidecar !== undefined) {
-    rememberSidecar(result.graph, prunePnpmSidecar(sidecar, result.graph))
-  }
-  return result
 }
 
 // === PARSE ==================================================================
@@ -964,16 +980,20 @@ const MODELED_ENTRY_KEYS: ReadonlySet<string> = new Set([
 ])
 const MODELED_RESOLUTION_KEYS: ReadonlySet<string> = new Set(['integrity', 'tarball', 'directory', 'gitHosted'])
 const DEPENDENCY_BLOCKS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
-const MODELED_IMPORTER_KEYS: ReadonlySet<string> = new Set(DEPENDENCY_BLOCKS)
+export const MODELED_IMPORTER_KEYS: ReadonlySet<string> = new Set(DEPENDENCY_BLOCKS)
 
 /** The fields of `entry` the model has no place for; undefined when there are none. */
-function unmodeledFields(entry: unknown, isModeled: (key: string, value: unknown) => boolean): YamlMap | undefined {
+export function unmodeledFields(entry: unknown, isModeled: (key: string, value: unknown) => boolean): YamlMap | undefined {
   if (!isPlainObject(entry)) return undefined
   const fields = Object.entries(entry).filter(([key, value]) => !isModeled(key, value))
   return fields.length === 0 ? undefined : Object.fromEntries(fields)
 }
 
-function captureUnmodeledFields(nodeSc: PnpmNodeSidecar | undefined, pkgEntry: unknown, snapEntry: unknown): void {
+export function captureUnmodeledFields(
+  nodeSc: Pick<PnpmNodeSidecar, 'nativeName' | 'nativeVersion' | 'prepare' | 'unmodeled'> | undefined,
+  pkgEntry: unknown,
+  snapEntry: unknown,
+): void {
   if (nodeSc === undefined) return
   // pnpm copies `libc` from the manifest, where it may be a string instead of a list.
   const entry = unmodeledFields(pkgEntry, (key, value) => (MODELED_ENTRY_KEYS.has(key) && !(key === 'libc' && typeof value === 'string'))
@@ -1140,9 +1160,11 @@ function addPnpmInlinePackageNodes(context: PnpmParseContext): void {
       !== serializeNodeId(name, nativeVersion, nativePeers)) nodeSidecar.packageKey = pkgKey
     if (nodeSidecar?.packageKey !== undefined) nodeSidecar.snapshotKey = stripped
     recordDirectoryResolution(context, nodeId, pkgEntry)
-    if (isPlainObject(pkgEntry) && typeof pkgEntry.dev === 'boolean') {
-      const nodeSidecar = sidecar.nodes.get(nodeId)
-      if (nodeSidecar !== undefined) nodeSidecar.dev = pkgEntry.dev
+    captureUnmodeledFields(nodeSidecar, pkgEntry, undefined)
+    if (nodeSidecar === undefined || !isPlainObject(pkgEntry)) continue
+    if (typeof pkgEntry.dev === 'boolean') nodeSidecar.dev = pkgEntry.dev
+    if (Array.isArray(pkgEntry.transitivePeerDependencies)) {
+      nodeSidecar.transitivePeerDependencies = (pkgEntry.transitivePeerDependencies as string[]).slice()
     }
   }
 }
@@ -1408,8 +1430,8 @@ function sealPnpmParseContext(context: PnpmParseContext): Graph {
   }
   try {
     const graph = builder.seal()
-    rememberSidecar(graph, sidecar)
-    return graph
+    const { registryFor } = context.options
+    return withStatePropagation(graph, { ...sidecar, registryFor, parsedGraph: graph }, PNPM_STATE_PROPAGATION)
   } catch (error) {
     if (error instanceof GraphError) {
       throw new LockfileError({
@@ -1440,7 +1462,7 @@ function pnpmPackageNode(
   return node
 }
 
-function pnpmPeerDependenciesMeta(value: unknown): Record<string, { optional?: boolean }> | undefined {
+export function pnpmPeerDependenciesMeta(value: unknown): Record<string, { optional?: boolean }> | undefined {
   if (!isPlainObject(value)) return undefined
   const meta: Record<string, { optional?: boolean }> = {}
   for (const [peerName, entry] of Object.entries(value)) {
@@ -1491,6 +1513,7 @@ function pnpmPackagePayload(
   }) ?? {}
   const verbatim = verbatimPnpmIntegrity(pkgEntry, { name, version }, payload)
   if (verbatim !== undefined) nodeSc.verbatimIntegrity = verbatim
+  if (tarballOfRegistry(payload)) nodeSc.registryTarball = true
   if (nodeSc.peerDependencies !== undefined) {
     payload.peerDependencies = { ...nodeSc.peerDependencies }
   }
@@ -1753,7 +1776,7 @@ function resolveParsedDependencyTarget(
   )
   if (direct !== undefined) return { targetId: direct, aliasSlot: undefined }
   const mappedAlias = context.idBySnapshotKey.get(rawValue)
-    ?? (rawValue.startsWith('github.com/') ? context.idByPackagesKey.get(rawValue) : undefined)
+    ?? (/^(?:\/|github\.com\/)/.test(rawValue) ? context.idByPackagesKey.get(rawValue) : undefined)
   if (mappedAlias !== undefined) return { targetId: mappedAlias,
     aliasSlot: mappedAlias.startsWith(`${depName}@`) ? undefined : depName }
   const alias = resolveAliasedSnapshotTarget(
@@ -2195,7 +2218,7 @@ interface PnpmStringifyContext {
   readonly graph: Graph
   readonly shape: PnpmLayoutShape
   readonly sidecar: PnpmSidecar | undefined
-  readonly workspacePeerProjection: PnpmWorkspacePeerProjection
+  readonly workspacePeerProjection: PnpmNativeIds
   readonly options: PnpmFamilyStringifyOptions
   readonly internal: PnpmFamilyStringifyInternalOptions
   readonly emitDiagnostic: (diagnostic: Diagnostic) => void
@@ -2212,12 +2235,21 @@ function createPnpmStringifyContext(
   options: PnpmFamilyStringifyOptions,
   internal: PnpmFamilyStringifyInternalOptions,
 ): PnpmStringifyContext {
-  const sidecar = sidecarByGraph.get(graph)
-  const workspacePeerProjection = internal.workspacePeerProjection
-    ?? resolvePnpmWorkspacePeerProjection(graph, internal.workspacePeerEvidence)
+  const sidecar = currentPnpmState<PnpmNodeSidecar, PnpmEdgeSidecar, PnpmSidecar>(graph, sidecarByGraph.get(graph))
+  const shape = resolveProfile(profile)
+  const workspacePeerProjection: PnpmNativeIds = {
+    ...internal.workspacePeerProjection
+      ?? resolvePnpmWorkspacePeerProjection(graph, internal.workspacePeerEvidence),
+    patchGroup: packageId => {
+      const at = packageId.lastIndexOf('@')
+      return pnpmPatchGroup(packageId.slice(0, at), packageId.slice(at + 1), sidecar?.patchedDependencies)
+    },
+    namesPeerPatches: shape.hasSnapshots,
+    recordedKey: id => shape.hasSnapshots ? sidecar?.nodes.get(id)?.snapshotKey : undefined,
+  }
   return {
     graph,
-    shape: resolveProfile(profile),
+    shape,
     sidecar,
     workspacePeerProjection,
     options,
@@ -2231,9 +2263,28 @@ function createPnpmStringifyContext(
   }
 }
 
-/** Surface native workspace-peer locators that cannot be reproduced safely. */
-function emitPnpmWorkspacePeerDiagnostics(context: PnpmStringifyContext): void {
-  const { shape, workspacePeerProjection, emitDiagnostic } = context
+/** Surface the peer bindings that cannot be reproduced safely. */
+function emitPnpmPeerDiagnostics(context: PnpmStringifyContext): void {
+  const { graph, shape, sidecar, workspacePeerProjection, options, internal, emitDiagnostic } = context
+  const rangeOf = (importer: Node, edge: Edge): string | undefined => {
+    const range = edge.attrs?.range
+    if (range === undefined) return undefined
+    const name = edge.attrs?.alias ?? graph.getNode(edge.dst)!.name
+    const override = governingOverrideFor(
+      name, [internal.workspaceNames?.get(importer.id) ?? importer.name], options.overrides ?? [], range)
+    if (override !== undefined) return override.to
+    if (!range.startsWith('catalog:')) return range
+    const catalog = sidecar?.catalogs?.[range.slice('catalog:'.length) || 'default'] as YamlMap | undefined
+    return (catalog?.[name] as { specifier?: string } | undefined)?.specifier
+  }
+  for (const diagnostic of [
+    ...misboundPeerDiagnostics(graph, sidecar),
+    ...missingDependencyDiagnostics(graph, sidecar),
+    ...droppedEntryDiagnostics(graph, sidecar),
+    ...unusedPatchDiagnostics(graph, sidecar),
+    // pnpm 7 and 8, which write the older formats, do not compare the two.
+    ...shape.hasSnapshots ? unsatisfiedRangeDiagnostics(graph, sidecar, rangeOf) : [],
+  ]) emitDiagnostic(diagnostic)
   for (const gap of workspacePeerProjection.gaps) {
     emitDiagnostic({
       code: 'PNPM_WORKSPACE_PEER_ATTR_MISSING',
@@ -2346,7 +2397,7 @@ function writePnpmStringifyImporters(context: PnpmStringifyContext): void {
   } = context
   const importerEntry = (node: Node | undefined, path: string): YamlMap => {
     const entry = buildImporterEntry(
-      graph, sidecar, workspacePeerProjection, node, path, options.overrides, internal.workspaceNames)
+      graph, sidecar, shape, workspacePeerProjection, node, path, options.overrides, internal.workspaceNames)
     // pnpm 10 and later sort these fields, `dependenciesMeta` before `devDependencies`.
     return shape.hasSnapshots ? sortRecord(entry) as YamlMap : entry
   }
@@ -2415,9 +2466,8 @@ function writePnpmStringifySnapshots(context: PnpmStringifyContext): void {
   if (!shape.hasSnapshots) return
   const snapshots: YamlMap = {}
   for (const node of resolvedNodes) {
-    const snapshotKey = sidecar?.nodes.get(node.id)?.snapshotKey
-      ?? nodeIdToSnapshotKey(node, workspacePeerProjection)
-    snapshots[snapshotKey] = buildSnapshotEntry(graph, sidecar, workspacePeerProjection, node)
+    const snapshotKey = nodeIdToSnapshotKey(node, workspacePeerProjection)
+    snapshots[snapshotKey] = buildSnapshotEntry(graph, sidecar, shape, workspacePeerProjection, node)
   }
   out.snapshots = sortRecord(snapshots) as YamlMap
 }
@@ -2491,7 +2541,7 @@ interface ResolveValidationInput {
   readonly resolvedNodes: readonly Node[]
   readonly sidecar: PnpmSidecar | undefined
   readonly onDiagnostic: (d: Diagnostic) => void
-  readonly workspacePeerProjection: PnpmWorkspacePeerProjection
+  readonly workspacePeerProjection: PnpmNativeIds
 }
 
 interface ResolveValidationContext extends ResolveValidationInput {
@@ -2529,8 +2579,7 @@ function createResolveValidationContext(input: ResolveValidationInput): ResolveV
   const idBySnapshotKey = new Map<string, string>()
   const snapshotKeyById = new Map<string, string>()
   for (const node of input.resolvedNodes) {
-    const snapshotKey = input.sidecar?.nodes.get(node.id)?.snapshotKey
-      ?? nodeIdToSnapshotKey(node, input.workspacePeerProjection)
+    const snapshotKey = nodeIdToSnapshotKey(node, input.workspacePeerProjection)
     idBySnapshotKey.set(snapshotKey, node.id)
     snapshotKeyById.set(node.id, snapshotKey)
   }
@@ -2657,16 +2706,13 @@ function applyPackagesKeyPrefix(stripped: string, packagesKeyShape: PnpmLayoutSh
 function packagesKeyForNode(
   node: Node,
   shape: PnpmLayoutShape,
-  projection: PnpmWorkspacePeerProjection,
+  projection: PnpmNativeIds,
 ): string {
   // v9 collapses peer-virt onto bare key. v6 carries peer-context on the key.
   const bare = `${node.name}@${node.version}`
   if (shape.peerContextLocation === 'snapshots-keys') return bare
-  // v6 — append peer-context if present (workspace tokens map to their native locator).
-  const suffix = node.peerContext.length === 0
-    ? ''
-    : nativePeerSuffix(node.peerContext, node.id, projection)
-  return applyPackagesKeyPrefix(bare + suffix, shape.packagesKeyShape)
+  // v6 — the patch and the peers are in the key (workspace tokens map to their native locator).
+  return applyPackagesKeyPrefix(`${node.name}@${nativeVersion(node, projection)}`, shape.packagesKeyShape)
 }
 
 // project canonical resolution to pnpm `resolution:` block
@@ -2704,15 +2750,16 @@ function unresolvedWorkspacePeer(
 function denormalizeWorkspaceToken(
   token: string,
   ownerId: string,
-  projection: PnpmWorkspacePeerProjection,
+  projection: PnpmNativeIds,
 ): string | undefined {
   const base = stripPeerContextFromNodeId(token)
   const attr = projection.attribution.get(`${ownerId}\0${base}`)
   if (attr !== undefined) return `${attr.name}@${attr.locator}`
   if (unresolvedWorkspacePeer(ownerId, base, projection)) return undefined
   const suffix = token.slice(base.length)
-  if (suffix.length === 0) return token
-  return base + splitTopLevelPeerGroups(suffix).flatMap(group => {
+  const patch = projection.namesPeerPatches ? projection.patchGroup(nativePnpmPeerId(base)) : ''
+  if (suffix.length === 0) return token + patch
+  return base + patch + splitTopLevelPeerGroups(suffix).flatMap(group => {
     const restored = denormalizeWorkspaceToken(group, token, projection)
     return restored === undefined ? [] : [`(${restored})`]
   }).join('')
@@ -2721,7 +2768,7 @@ function denormalizeWorkspaceToken(
 function nativePeerSuffix(
   peers: readonly string[],
   ownerId: string,
-  projection: PnpmWorkspacePeerProjection,
+  projection: PnpmNativeIds,
 ): string {
   return peers.flatMap(peer => {
     const restored = denormalizeWorkspaceToken(peer, ownerId, projection)
@@ -2747,34 +2794,41 @@ function splitTopLevelPeerGroups(suffix: string): string[] {
   return groups
 }
 
-function nodeIdToSnapshotKey(node: Node, projection: PnpmWorkspacePeerProjection): string {
-  if (node.peerContext.length === 0) return `${node.name}@${node.version}`
-  return `${node.name}@${node.version}${nativePeerSuffix(node.peerContext, node.id, projection)}`
+function nodeIdToSnapshotKey(node: Node, projection: PnpmNativeIds): string {
+  return projection.recordedKey(node.id) ?? `${node.name}@${nativeVersion(node, projection)}`
+}
+
+/** What follows the name in an id: the version, its patch and the peers. */
+function nativeVersion(node: Node, projection: PnpmNativeIds): string {
+  return node.version
+    + projection.patchGroup(`${node.name}@${node.version}`)
+    + nativePeerSuffix(node.peerContext, node.id, projection)
 }
 
 // INV-RESOLVE — the (slot-key, slot-value) pair for one resolved-tree
 // dependency edge, in a `snapshots[*].dependencies` / inline `packages[*]`
 // block. For a plain dep the slot is `<dst.name>: <version>(<peers>)` — pnpm's
 // bare encoding. For an npm-aliased dep (`edge.attrs.alias` set) the slot is
-// keyed by the alias descriptor and VALUED with the canonical
-// `<dst.name>@<version>(<peers>)`, the form parse's resolveAliasedSnapshotTarget
-// reconstructs (`_pnpm-flat-core.ts:1183-1190`). Mirrors the importer-side
-// `{ specifier, version }` alias shape (`react-is-cjs: react-is@17.0.2`).
+// keyed by the alias descriptor and VALUED with the target's own key:
+// `<dst.name>@<version>(<peers>)`, with a leading slash in v6. The importer-side
+// `{ specifier, version }` has the same value (`react-is-cjs: react-is@17.0.2`).
 function aliasedSnapshotSlotValue(
   edge: Edge,
   dst: Node,
-  projection: PnpmWorkspacePeerProjection,
+  shape: PnpmLayoutShape,
+  projection: PnpmNativeIds,
 ): { key: string; value: string } {
   const bareValue = nodeIdToImporterVersion(dst, projection)
   const alias = edge.attrs?.alias
   if (alias === undefined) return { key: dst.name, value: bareValue }
-  return { key: alias, value: `${dst.name}@${bareValue}` }
+  return { key: alias, value: applyPackagesKeyPrefix(`${dst.name}@${bareValue}`, shape.packagesKeyShape) }
 }
 
 function buildImporterEntry(
   graph: Graph,
   sidecar: PnpmSidecar | undefined,
-  projection: PnpmWorkspacePeerProjection,
+  shape: PnpmLayoutShape,
+  projection: PnpmNativeIds,
   node: Node | undefined,
   importerPath: string,
   overrides: readonly OverrideConstraint[] | undefined,
@@ -2796,8 +2850,7 @@ function buildImporterEntry(
     const dst = graph.getNode(edge.dst)
     if (dst === undefined) continue
     const isWorkspaceTarget = dst.workspacePath !== undefined && dst.workspacePath !== ''
-    const edgeKey = `${edge.src}\0${edge.kind}\0${edge.dst}\0${edge.attrs?.alias ?? ''}`
-    const edgeSc = sidecar?.importerEdges.get(edgeKey)
+    const edgeSc = sidecar?.importerEdges.get(importerEdgeKey(edge))
 
     // INV-RESOLVE — key the dep block by the DESCRIPTOR segment
     // (`edge.attrs.alias` when set, else the package name), NOT the resolved
@@ -2807,7 +2860,7 @@ function buildImporterEntry(
     // resolveAliasedSnapshotTarget resolves). `alias` is set by parse only on
     // the npm-alias path; a bare dep has no alias and falls back to `dst.name`
     // + bare version — byte-unchanged for the non-alias case.
-    const slot = aliasedSnapshotSlotValue(edge, dst, projection)
+    const slot = aliasedSnapshotSlotValue(edge, dst, shape, projection)
     const isAliased = edge.attrs?.alias !== undefined
     const emittedSlot = isWorkspaceTarget
       ? (edgeSc?.slot ?? workspaceNames?.get(dst.id) ?? dst.name)
@@ -2821,7 +2874,7 @@ function buildImporterEntry(
     // descriptor (`range`) and the computed canonical `slot.value` unless the
     // capture is already alias-consistent (`<dst.name>@…`). Non-aliased edges
     // keep the round-trip-faithful capture verbatim.
-    const captureIsAliasConsistent = edgeSc?.resolvedVersion?.startsWith(`${dst.name}@`) === true
+    const captureIsAliasConsistent = edgeSc?.resolvedVersion?.startsWith(applyPackagesKeyPrefix(`${dst.name}@`, shape.packagesKeyShape)) === true
     const declaredSpecifier = isAliased
       ? (range ?? edgeSc?.specifier ?? dst.version)
       : (edgeSc?.specifier ?? range ?? dst.version)
@@ -2879,7 +2932,7 @@ function buildImporterEntry(
 }
 
 /** Writes back what the importer records beside its dependencies. */
-function writeImporterFields(entry: YamlMap, fields: YamlMap | undefined): void {
+export function writeImporterFields(entry: YamlMap, fields: YamlMap | undefined): void {
   if (fields === undefined) return
   const { dependenciesMeta, ...rest } = fields
   if (isPlainObject(dependenciesMeta)) {
@@ -2891,15 +2944,17 @@ function writeImporterFields(entry: YamlMap, fields: YamlMap | undefined): void 
   Object.assign(entry, rest)
 }
 
-function nodeIdToImporterVersion(node: Node, projection: PnpmWorkspacePeerProjection): string {
-  if (node.peerContext.length === 0) return node.version
-  return node.version + nativePeerSuffix(node.peerContext, node.id, projection)
+function nodeIdToImporterVersion(node: Node, projection: PnpmNativeIds): string {
+  const recorded = projection.recordedKey(node.id)
+  return recorded?.startsWith(`${node.name}@`) === true
+    ? recorded.slice(node.name.length + 1)
+    : nativeVersion(node, projection)
 }
 
 function buildPackageEntry(
   graph: Graph,
   sidecar: PnpmSidecar | undefined,
-  projection: PnpmWorkspacePeerProjection,
+  projection: PnpmNativeIds,
   representative: Node,
   shape: PnpmLayoutShape,
 ): YamlMap {
@@ -2908,6 +2963,7 @@ function buildPackageEntry(
   writePackageMetadata(context)
   writePackagePeerMetadata(context)
   writePackageInlineDependencies(context)
+  writePackageTransitivePeers(context)
   writePackageRequiresBuildFlag(context)
   writePackageDevFlag(context)
   writePackageOptionalFlag(context)
@@ -2917,7 +2973,7 @@ function buildPackageEntry(
 interface PackageEntryContext {
   readonly graph: Graph
   readonly sidecar: PnpmSidecar | undefined
-  readonly projection: PnpmWorkspacePeerProjection
+  readonly projection: PnpmNativeIds
   readonly representative: Node
   readonly shape: PnpmLayoutShape
   readonly entry: YamlMap
@@ -2928,7 +2984,7 @@ interface PackageEntryContext {
 function createPackageEntryContext(
   graph: Graph,
   sidecar: PnpmSidecar | undefined,
-  projection: PnpmWorkspacePeerProjection,
+  projection: PnpmNativeIds,
   representative: Node,
   shape: PnpmLayoutShape,
 ): PackageEntryContext {
@@ -2970,7 +3026,7 @@ function writeModeledResolution(context: PackageEntryContext): void {
     )
     if (sri !== undefined) resolution.integrity = sri
     if (nativeIsPnpmUrl) resolution.tarball = stripRegistrySha1Fragment(nativeResolution!)
-    else if (derivedPnpm?.tarball !== undefined) {
+    else if (derivedPnpm?.tarball !== undefined && nodeSc?.registryTarball !== true) {
       resolution.tarball = derivedPnpm.tarball
     } else if (derivedPnpm?.directory !== undefined) {
       resolution.directory = derivedPnpm.directory
@@ -3084,7 +3140,7 @@ function addPackageInlineDependency(
   const dst = context.graph.getNode(edge.dst)
   if (dst === undefined || (dst.workspacePath !== undefined && dst.workspacePath !== '')) return
   if (dst.id === context.sidecar?.rootId) return
-  const seg = aliasedSnapshotSlotValue(edge, dst, context.projection)
+  const seg = aliasedSnapshotSlotValue(edge, dst, context.shape, context.projection)
   blocks[edge.kind]![seg.key] = seg.value
 }
 
@@ -3101,8 +3157,20 @@ function writePackageDependencyBlocks(
   }
 }
 
+function writePackageTransitivePeers(context: PackageEntryContext): void {
+  const names = context.nodeSc?.transitivePeerDependencies
+  if (!context.shape.hasSnapshots && names !== undefined && names.length > 0) {
+    context.entry.transitivePeerDependencies = names.slice()
+  }
+}
+
 function writePackageDevFlag(context: PackageEntryContext): void {
-  if (context.shape.devFlag) context.entry.dev = context.nodeSc?.dev ?? false
+  if (!context.shape.devFlag) return
+  // pnpm leaves the flag out of what both development and production need. No
+  // other source states it.
+  const stated = context.nodeSc !== undefined && context.sidecar?.lockfileVersion === context.shape.lockfileVersion
+  const dev = stated ? context.nodeSc!.dev : context.nodeSc?.dev ?? false
+  if (dev !== undefined) context.entry.dev = dev
 }
 
 // pnpm v6 writes `requiresBuild` on the inline packages entry, immediately
@@ -3128,7 +3196,8 @@ function writePackageOptionalFlag(context: PackageEntryContext): void {
 function buildSnapshotEntry(
   graph: Graph,
   sidecar: PnpmSidecar | undefined,
-  projection: PnpmWorkspacePeerProjection,
+  shape: PnpmLayoutShape,
+  projection: PnpmNativeIds,
   node: Node,
 ): YamlMap {
   const entry: YamlMap = {}
@@ -3159,14 +3228,15 @@ function buildSnapshotEntry(
     // `<name>@<version>` value (`react-is@17.0.2`), the only form parse's
     // resolveAliasedSnapshotTarget oracle resolves; a bare dep keeps its bare
     // version under `dst.name` (byte-unchanged).
-    const seg = aliasedSnapshotSlotValue(edge, dst, projection)
+    const seg = aliasedSnapshotSlotValue(edge, dst, shape, projection)
     const nativeValue = sidecar?.nodes.get(node.id)?.resolvedDependencies?.get(
       resolvedDependencySidecarKey(edge.kind, dst.id, edge.attrs?.alias),
     )
     // A rebind may retain the sidecar while a caller changes the modeled
     // range. Replay only while the graph still carries the exact native value;
-    // otherwise the mutated edge is authoritative.
-    block[seg.key] = nativeValue !== undefined && edge.attrs?.range === nativeValue
+    // otherwise the mutated edge is authoritative. A value v6 wrote with a
+    // leading slash is a key this layout does not have.
+    block[seg.key] = nativeValue !== undefined && !nativeValue.startsWith('/') && edge.attrs?.range === nativeValue
       ? nativeValue
       : seg.value
   }
@@ -3490,7 +3560,7 @@ function isWorkspaceProtocolRange(range: string): boolean {
 
 /** Read-only catalog feature query for completeness assessment. */
 export function pnpmCatalogFeatureOf(graph: Graph): PnpmCatalogFeatureQuery {
-  const sidecar = sidecarByGraph.get(graph)
+  const sidecar = currentPnpmState<PnpmNodeSidecar, PnpmEdgeSidecar, PnpmSidecar>(graph, sidecarByGraph.get(graph))
   const catalogs = sidecar?.catalogs
   const present = catalogs !== undefined && Object.keys(catalogs).length > 0
   return {
@@ -3928,6 +3998,11 @@ export function tarballPayloadOf(
   return Object.keys(payload).length === 0 ? undefined : payload
 }
 
+/** Whether the lock leaves the tarball unsaid and the registry it was read with tells it. */
+export function tarballOfRegistry(payload: TarballPayload): boolean {
+  return payload.resolution?.type === 'tarball' && payload.nativeResolution === undefined
+}
+
 /**
  * Compatibility wrapper used by pnpm-v5 and the shared v6/v9 core. Project
  * root authority is format-neutral; only the native neutral-root shape remains
@@ -4037,44 +4112,6 @@ export function patchPathOfResolution(resolution: string | undefined): string | 
   return paramsIdx < 0
     ? locator.slice(hashIdx + 1)
     : locator.slice(hashIdx + 1, paramsIdx)
-}
-
-/**
- * Generic sidecar pruner for any pnpm-family sidecar carrying
- * `nodes: Map<string, NodeSc>` + `importerEdges: Map<string, EdgeSc>`
- * keyed by `<src>\0<kind>\0<dst>` edge tokens. Drops entries that
- * reference node ids no longer present in `graph`. The spread preserves
- * any other fields on the sidecar shape verbatim (e.g. `settings`,
- * `rootId`, `importerSpecifiers`, `inboundSettings`).
- *
- * Exported for pnpm-family adapters that own their own pipelines (e.g.
- * pnpm-v5 standalone-fit) while reusing the prune contract verbatim.
- */
-export function prunePnpmSidecar<
-  NodeSc,
-  EdgeSc,
-  Sidecar extends {
-    nodes: Map<string, NodeSc>
-    importerEdges: Map<string, EdgeSc>
-  },
->(sidecar: Sidecar, graph: Graph): Sidecar {
-  const aliveIds = new Set(Array.from(graph.nodes(), n => n.id))
-  const nodes = new Map<string, NodeSc>()
-  for (const [id, sc] of sidecar.nodes) {
-    if (aliveIds.has(id)) nodes.set(id, sc)
-  }
-  const importerEdges = new Map<string, EdgeSc>()
-  for (const [key, sc] of sidecar.importerEdges) {
-    const [src, _kind, dst] = key.split('\0')
-    if (src !== undefined && dst !== undefined && aliveIds.has(src) && aliveIds.has(dst)) {
-      importerEdges.set(key, sc)
-    }
-  }
-  return {
-    ...sidecar,
-    nodes,
-    importerEdges,
-  }
 }
 
 function resolveProfile(profile: PnpmLayoutProfile): PnpmLayoutShape {
@@ -4264,9 +4301,11 @@ function resolveAliasedSnapshotTarget(
   // a `<name>@<version>` shape. parsePackagesOrSnapshotKey requires at
   // least one non-leading `@`.
   if (rawValue.length < 2) return undefined
-  const hasInteriorAt = rawValue.indexOf('@', 1) > 0
+  // v6 names the target by its `packages` key, which starts with a slash.
+  const key = rawValue.startsWith('/') ? rawValue.slice(1) : rawValue
+  const hasInteriorAt = key.indexOf('@', 1) > 0
   if (!hasInteriorAt) return undefined
-  const parsed = parsePackagesOrSnapshotKey(rawValue)
+  const parsed = parsePackagesOrSnapshotKey(key)
   if (parsed === undefined) return undefined
   // buildPeerContext — drop workspace peers, embed normalized nested (#70),
   // append hashed peer-set token(s) (#69/). See resolveSnapshotTarget.
@@ -4326,4 +4365,9 @@ function buildPeerContext(
     return wsId ?? `${p.name}@${p.version}${normalizeNestedSuffix(p.nested, importerByPath)}`
   })
   return [...contextPeers, ...opaquePeers].sort()
+}
+
+/** What an edited lock reads back as where its output leaves a tarball unsaid. */
+export function projectedPnpmFlatResolutions(graph: Graph): ReadonlyMap<string, ResolutionCanonical> {
+  return writtenResolutions(graph, currentPnpmState<PnpmNodeSidecar, PnpmEdgeSidecar, PnpmSidecar>(graph, sidecarByGraph.get(graph)))
 }

@@ -736,6 +736,7 @@ function outputProbe(
     contract,
     comparisonOverrides,
     workspaceNames,
+    graph,
   )
   const overlayGaps = yarnBerryPluginCompatGapDiagnostics(graph, options.target)
   diagnostics.push(...overlayGaps)
