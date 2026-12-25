@@ -1,3 +1,8 @@
+## [0.11.1](https://github.com/lockgraph/lockgraph/compare/v0.11.0...v0.11.1) (2026-12-25)
+
+### Fixes & improvements
+* fix(pnpm): keep the recorded lock state through modify ([6ced5f9](https://github.com/lockgraph/lockgraph/commit/6ced5f9b27136b65ee716f7df1f27cbce2f4681e))
+
 ## [0.11.0](https://github.com/lockgraph/lockgraph/compare/v0.10.2...v0.11.0) (2026-12-25)
 
 ### Features
