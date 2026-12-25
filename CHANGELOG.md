@@ -1,3 +1,8 @@
+## [0.11.0](https://github.com/lockgraph/lockgraph/compare/v0.10.2...v0.11.0) (2026-12-25)
+
+### Features
+* feat: add support for pnpm lockfiles 13, read malformed lockfiles in linear time (#52) ([0832302](https://github.com/lockgraph/lockgraph/commit/0832302c2103035d8580db02cd0cc8d9a70c4f46))
+
 ## [0.10.2](https://github.com/lockgraph/lockgraph/compare/v0.10.1...v0.10.2) (2026-12-13)
 
 ### Fixes & improvements
