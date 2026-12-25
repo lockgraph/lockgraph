@@ -522,7 +522,12 @@ scripts** — unlike npm, a dependency's `preinstall`/`install`/`postinstall` do
     `(peer)` suffix, `settings` block);
   - [`docs/spec/formats/pnpm-v9.md`](../formats/pnpm-v9.md) — 9.0 (the v7/v8 numbers
     were skipped); `packages` (identity/integrity) vs `snapshots` (peer-bound
-    edges) split; `catalogs:` block; nested + hashed peer-set tokens.
+    edges) split; `catalogs:` block; nested + hashed peer-set tokens;
+  - [`docs/spec/formats/pnpm-v13.md`](../formats/pnpm-v13.md) — 13.0, experimental:
+    pnpm 12.19+ writes it with `lockfile.format: v13`, pnpm 13.0.0-alpha.0 by default.
+
+  With `configDependencies` or a pinned pnpm, pnpm 11+ keeps a second document in the
+  same file, in front of the lock: the [boot document](../formats/pnpm-v9.md#boot-document).
 
   The lockfile's parenthesised peer suffix is the **same node identity** as §2.4's
   on-disk `_`/`+` farm — both are renderings of the model

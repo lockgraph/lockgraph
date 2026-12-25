@@ -26,6 +26,7 @@ import semver from 'semver'
 import { LockfileError } from '../api/errors.ts'
 import { fetch as nodeFetchNative } from 'node-fetch-native'
 import { parseSri, isEmptyIntegrity, mergeIntegrity, emptyIntegrity } from '../recipe/integrity.ts'
+import { isStringList } from './payload.ts'
 import {
   isWithinRegistryRoute,
   registryRouteFor,
@@ -500,6 +501,7 @@ function normalizeVersion(name: string, version: string, raw: any): PackumentVer
     // npm registry historically uses both spellings.
     out.bundledDependencies = raw.bundleDependencies.filter((v: any) => typeof v === 'string')
   }
+  if (isStringList(raw?.workspaces)) out.workspaces = [...raw.workspaces]
   return out
 }
 

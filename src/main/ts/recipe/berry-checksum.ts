@@ -62,6 +62,7 @@ import {
   type ArtifactLiveMeter,
   type EffectiveArtifactResourceLimits,
 } from './artifact-envelope.ts'
+import { trimTrailing } from './trim-trailing.ts'
 
 // pako 2.2.0's bundled .d.ts omits `legacyHash` (a real runtime option it added);
 // declare it in so the explicit flag below type-checks.
@@ -348,7 +349,7 @@ export function computeBerryChecksum(
     const entries: ZipEntry[] = []
     const seen = new Set<string>()
     const parsed = parseTar(tar, limits)
-      .map(f => ({ ...f, full: prefix + f.name.replace(/\/+$/u, '').split('/').slice(1).join('/') }))  // stripComponents:1
+      .map(f => ({ ...f, full: prefix + trimTrailing(f.name, '/').split('/').slice(1).join('/') }))  // stripComponents:1
       .filter(f => f.full !== prefix)                            // drop the archive's own top directory
     const mkdirp = (dir: string): void => {                      // create `dir` and its missing ancestors, in order
       let cur = ''

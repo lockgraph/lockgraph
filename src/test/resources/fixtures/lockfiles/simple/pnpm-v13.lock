@@ -1,0 +1,31 @@
+{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoDedupe": false,
+		"autoInstallPeers": true,
+		"dedupeInjectedDeps": true,
+		"dedupePeerDependents": true,
+		"excludeLinksFromLockfile": false,
+		"linkWorkspacePackages": false,
+	},
+
+	"projects": {
+		".": {
+			"dependencies": {
+				"lodash": "4.17.21",
+				"ms": "2.1.3",
+			},
+		},
+	},
+
+	"packages": {
+		"lodash@4.17.21": {
+			"integrity": "sha512-v2kDEe57lecTulaDIuNTPy3Ry4gLGJ6Z1O3vE1krgXZNrsQ+LFTGHVxVjcXPs17LhbZVGedAJv8XZ1tvj5FvSg==",
+		},
+
+		"ms@2.1.3": {
+			"integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
+		},
+	},
+}

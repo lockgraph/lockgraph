@@ -1,7 +1,7 @@
 # `pnpm-v9` — pnpm `pnpm-lock.yaml` (lockfileVersion 9)
 
 > Status: stable (adapter + pnpm-flat round-trip suite; packages/snapshots split covered).
-> Updated: 2026-08-02
+> Updated: 2026-12-24
 > Provenance: **Source-only**.
 
 ## Compatibility
@@ -10,13 +10,13 @@
 
 | PM | semver range | Default? | How to opt in |
 |----|--------------|:--------:|---------------|
-| pnpm | `>=9`  | ✓ | pnpm 9 jumped lockfileVersion from 6.x to 9.0; 9.x, 10.x, 11.x and 12.x all default to `'9.0'` |
+| pnpm | `>=9 <13`  | ✓ | pnpm 9 jumped lockfileVersion from 6.x to 9.0; 9.x, 10.x, 11.x and 12.x all default to `'9.0'` |
 
 ### Readers — PM semvers that *install* from this format
 
 | PM | semver range | Notes |
 |----|--------------|-------|
-| pnpm | `>=9`  | a writer must be its own reader; pnpm 9.x through 12.x read and write `'9.0'` |
+| pnpm | `>=9`  | a writer must be its own reader; pnpm 9.x through 12.x read and write `'9.0'`; pnpm 13.0.0-alpha.0 reads it and writes [`13.0`](./pnpm-v13.md) |
 
 ## File
 
@@ -304,6 +304,46 @@ by the root importer; both shapes come from pnpm 9.15.9 directly.
   hash), so the block is preserved **verbatim**, emitted after
   `packageExtensionsChecksum:` and before `importers:`. Sidecar-carried → drops
   naturally cross-PM (patch files are pnpm-specific config, not graph state).
+
+### Boot document
+
+With `configDependencies` or a pinned pnpm (`packageManager`, `devEngines`), pnpm 11
+and later writes two documents into `pnpm-lock.yaml`:
+
+```yaml
+---
+lockfileVersion: '9.0'
+importers:
+  .:
+    configDependencies: { is-odd: { specifier: 3.0.1, version: 3.0.1 } }
+packages: { … }
+snapshots: { … }
+
+---
+lockfileVersion: '9.0'
+# the lock of the project
+```
+
+The first describes what pnpm needs before it can read the project: configuration
+packages and pnpm itself. It is not part of the project's graph. It is kept as text and
+written back unchanged in `pnpm-v9` and `pnpm-v13` output. Other output leaves it out and
+reports `PNPM_ONLY_STATE_DROPPED`; pnpm 8 refuses a lock of two documents.
+
+### Fields kept without being modelled
+
+Written back in pnpm output, for as long as the project or package is there. Like all
+recorded state, they do not survive `modify`: its output is refused by default, and with
+`strict: false` they are lost (`COMPLETENESS_ADAPTER_STATE_LOST`).
+
+- fields of an importer beside its dependencies, such as `dependenciesMeta` and
+  `publishDirectory` (`PNPM_ONLY_STATE_DROPPED` for another manager);
+- fields of a package or snapshot entry that the graph has no place for, such as
+  `bundledDependencies`, and the parts of a `resolution` of type `binary` or `variations`;
+- `libc` written as a string instead of a list, as some manifests have it.
+
+The fields of an importer are written in alphabetical order, as pnpm 10 and later do.
+
+`overrides` keep the order they were recorded in; pnpm writes them as configured.
 
 ### Round-tripped package / snapshot fields
 

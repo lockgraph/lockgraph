@@ -50,6 +50,7 @@ import {
   type ArtifactStoreEvidence,
   type ArtifactStoreSource,
 } from './artifact-store.ts'
+import { trimTrailing } from '../recipe/trim-trailing.ts'
 
 export interface ArtifactTarballRequest {
   readonly node: Node
@@ -86,7 +87,7 @@ function isRemoteRegistry(registry: RegistryAdapter): registry is RemoteArtifact
 }
 
 function stripTrailingSlashes(url: string): string {
-  return url.replace(/\/+$/, '')
+  return trimTrailing(url, '/')
 }
 
 function canonicalUrl(raw: string): string | undefined {
@@ -111,7 +112,7 @@ function isWithinRoute(rawUrl: string, rawRegistryUrl: string): boolean {
     if (containsEncodedSeparator(url) || containsEncodedSeparator(registry)) return false
     if (url.username !== '' || url.password !== '') return false
     if (url.protocol !== registry.protocol || url.host !== registry.host) return false
-    const base = registry.pathname.replace(/\/+$/, '')
+    const base = trimTrailing(registry.pathname, '/')
     return url.pathname === base || url.pathname.startsWith(`${base}/`)
   } catch {
     return false

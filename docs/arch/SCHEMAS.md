@@ -105,10 +105,11 @@ writer is not guaranteed.
 |------------|--------------------------|----------------------|
 | `pnpm-v5`  | `lockfileVersion: 5.x`   | pnpm `>=3 <8`  (pnpm 7 stayed on `5.4` by default) |
 | `pnpm-v6`  | `lockfileVersion: '6.0'`/`'6.1'` | pnpm `>=8 <9` |
-| `pnpm-v9`  | `lockfileVersion: '9.0'` | pnpm `>=9`           |
+| `pnpm-v9`  | `lockfileVersion: '9.0'` | pnpm `>=9 <13`       |
+| `pnpm-v13` | `"lockfileVersion": "13.0"` | pnpm `13.0.0-alpha.0`; pnpm `>=12.19` with `lockfile.format: v13` |
 
 **Schema numbers that don't exist:** `7` and `8`. pnpm 9 jumped
-straight from `6.x` to `9.0`.
+straight from `6.x` to `9.0`. The next format is `13.0`.
 
 ## bun
 
@@ -162,7 +163,7 @@ what a locator rewrite can reach, and what a check of a package's origin can pro
 | `npm-2` | BOTH `packages[*].resolved` and the legacy `dependencies` tree — a rewrite must move both, or npm 6 and npm 7+ resolve differently from one file | `integrity` |
 | `npm-3`, `npm-4` | `packages[*].resolved` | `integrity` |
 | `yarn-classic` | `resolved`, carrying `#<40-hex>` | that inline `#<40-hex>`, and `integrity` when present |
-| `pnpm-v5`, `pnpm-v6`, `pnpm-v9` | `resolution.tarball`, written only for a non-default registry | `integrity` |
+| `pnpm-v5`, `pnpm-v6`, `pnpm-v9`, `pnpm-v13` | `resolution.tarball`, written only for a non-default registry | `integrity` |
 | `deno-v2`…`deno-v5` | `npm.*.tarball`, written only for a non-default registry | `integrity` |
 | `yarn-berry-*` | none for a registry package (`__archiveUrl` only for an explicit archive) | `checksum` |
 | `bun-text`, `bun-text-v2` | none for a registry package | SRI on explicit tarball entries |

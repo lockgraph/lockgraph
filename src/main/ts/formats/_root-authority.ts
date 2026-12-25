@@ -7,6 +7,7 @@ interface ParsedRootIdentity {
   readonly name: string
   readonly version: string
   readonly identity: Readonly<{ name?: string; version?: string }>
+  readonly nameUnstated: boolean
 }
 
 // Native no-version sentinels are not positive manifest versions. Keep this
@@ -14,11 +15,19 @@ interface ParsedRootIdentity {
 // state; never infer it merely because a real package's version is 0.0.0.
 const parsedRootIdentities = new WeakMap<Node, ParsedRootIdentity>()
 
+/**
+ * @param nameUnstated the source states `identity.name` only in a field that holds the
+ *   directory's name when the manifest has none (npm's top-level `name`), so the
+ *   manifest may have no name
+ */
 export function recordRootManifestIdentity(
   node: Node,
   identity: Readonly<{ name?: string; version?: string }>,
+  nameUnstated = false,
 ): void {
-  parsedRootIdentities.set(node, { name: node.name, version: node.version, identity: { ...identity } })
+  parsedRootIdentities.set(node, {
+    name: node.name, version: node.version, identity: { ...identity }, nameUnstated,
+  })
 }
 
 function recordedRootIdentity(graph: Graph, node: Node): ParsedRootIdentity | undefined {
@@ -30,11 +39,19 @@ function recordedRootIdentity(graph: Graph, node: Node): ParsedRootIdentity | un
     : undefined
 }
 
-/** The root's version is the neutral placeholder because its source recorded none. */
-export function rootVersionIsPlaceholder(graph: Graph, node: Node): boolean {
-  if (node.workspacePath !== '') return false
-  const recorded = recordedRootIdentity(graph, node)
-  return recorded !== undefined && recorded.identity.version === undefined
+export type RootPlaceholder = 'name' | 'version'
+
+/**
+ * The root fields its source did not state: a `name` the manifest may not have, and a
+ * `version` that is the neutral `0.0.0` only because the source recorded none.
+ */
+export function rootPlaceholders(graph: Graph, node: Node): readonly RootPlaceholder[] {
+  const recorded = node.workspacePath === '' ? recordedRootIdentity(graph, node) : undefined
+  if (recorded === undefined) return []
+  return [
+    ...(recorded.nameUnstated ? ['name' as const] : []),
+    ...(recorded.identity.version === undefined ? ['version' as const] : []),
+  ]
 }
 
 /** Project identity is not the canonical placeholder used to key an importer. */

@@ -36,6 +36,8 @@ export interface PackumentVersion {
   readonly deprecated?:          string
   readonly bin?:                 string | Readonly<Record<string, string>>
   readonly bundledDependencies?: readonly string[]
+  /** The package's own `workspaces` list. Full-manifest only (corgi omits it). */
+  readonly workspaces?:          readonly string[]
   readonly hasInstallScript?:    boolean
   /** SPDX license id (or expression). The abbreviated (corgi) packument OMITS
    *  this — it is present only on a FULL single-version manifest (see

@@ -1462,6 +1462,17 @@ describe('flattenToSlots', () => {
 })
 
 describe('parseSlots', () => {
+  it('workspaces keeps its order through emit and parse', () => {
+    const payload = { workspaces: ['./packages/b', './packages/a', './'] } as TarballPayload
+    const slots = flattenToSlots(payload, 'p', '1.0.0')
+    expect(slots).toEqual(['workspaces.0=./packages/b', 'workspaces.1=./packages/a', 'workspaces.2=./'])
+    expect(parseSlots(slots, KEY)).toEqual(payload)
+  })
+
+  it('a gap in the workspaces indices is rejected', () => {
+    expectLockError(() => parseSlots(['workspaces.0=a', 'workspaces.2=b'], KEY), 'PARSE_FAILED', 'contiguous')
+  })
+
   it('engines slots rebuild a Record<string,string>', () => {
     expect(parseSlots(['engines.node=>=8', 'engines.npm=>=6'], KEY))
       .toEqual({ engines: { node: '>=8', npm: '>=6' } })
@@ -1689,7 +1700,7 @@ describe('parse', () => {
   })
 })
 
-describe('root version placeholder', () => {
+describe('root placeholder', () => {
   const berryNamedRoot = '__metadata:\n  version: 8\n  cacheKey: 10c0\n\n'
     + '"app@workspace:.":\n  version: 0.0.0-use.local\n  resolution: "app@workspace:."\n'
     + '  languageName: unknown\n  linkType: soft\n'
@@ -1714,11 +1725,25 @@ describe('root version placeholder', () => {
     expect(npmRoot(viaLockgraph).packages['']).toEqual({ name: 'app' })
   })
 
+  it('marks an npm root whose entry has no name with placeholder=name', () => {
+    const row = (root: object, top: object) => rootRow(publicStringify(publicParse(JSON.stringify({
+      ...top, lockfileVersion: 3, requires: true, packages: { '': root } }), 'npm-3'), 'lockgraph'))
+    expect(row({ version: '1.0.0' }, { name: 'app', version: '1.0.0' }))
+      .toBe('app\t1.0.0\tr0\t-\tws=\tplaceholder=name')
+    expect(row({}, { name: 'app' })).toBe('app\t0.0.0\tr0\t-\tws=\tplaceholder=name,version')
+    expect(row({ name: 'app' }, { name: 'app' })).toBe('app\t0.0.0\tr0\t-\tws=\tplaceholder=version')
+  })
+
   it('rejects placeholder= on a non-root row or with an unknown field', () => {
     const doc = (slots: string) => `@lockgraph 1\nschema 1.0\nR 1\nnpm\t-\nN 1\napp\t0.0.0\tr0\t-${slots}\nE 0\n`
     expectLockError(() => parse(doc('\tplaceholder=version')), 'PARSE_FAILED', 'placeholder=')
-    expectLockError(() => parse(doc('\tws=\tplaceholder=name')), 'PARSE_FAILED', 'placeholder=')
-    expect(() => parse(doc('\tws=\tplaceholder=version'))).not.toThrow()
+    for (const value of ['', 'license', 'version,name', 'name,name']) {
+      expectLockError(() => parse(doc(`\tws=\tplaceholder=${value}`)), 'PARSE_FAILED', 'placeholder=')
+    }
+    for (const value of ['name', 'version', 'name,version']) {
+      const text = doc(`\tws=\tplaceholder=${value}`)
+      expect(rootRow(stringify(parse(text)))).toBe(rootRow(text))
+    }
   })
 })
 

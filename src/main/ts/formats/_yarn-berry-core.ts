@@ -526,8 +526,10 @@ const sidecarByGraph = new WeakMap<Graph, YarnBerryFamilySidecar>()
 /** Detects whether input belongs to the configured yarn berry layout. */
 export function checkFamily(input: string, config: YarnBerryFamilyConfig): boolean {
   const head = input.slice(0, 4096)
+  // Each indented line can match one way only: two overlapping classes here would
+  // make the work double with every line that is not the version.
   return new RegExp(
-    `^__metadata:\\s*[\\r\\n]+(?:[ \\t]+[^\\n]*[\\r\\n]+)*?[ \\t]+version:\\s*${config.lockfileVersion}\\s*(?:[\\r\\n]|$)`,
+    `^__metadata:[^\\S\\r\\n]*[\\r\\n]+(?:[ \\t][^\\r\\n]*[\\r\\n]+)*?[ \\t]+version:[^\\S\\r\\n]*${config.lockfileVersion}[^\\S\\r\\n]*(?:[\\r\\n]|$)`,
     'm',
   ).test(head)
 }

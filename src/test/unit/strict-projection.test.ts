@@ -538,24 +538,64 @@ describe('strict projection gate', () => {
     }
   })
 
-  it('strict-passes the bun native control before refusing minted storage metadata', () => {
+  it('writes metadata a mutation sets on a package the bun lock already had', () => {
     const control = parse('bun-text', fixture('bun-text.lock'))
     expect(() => stringify('bun-text', control)).not.toThrow()
 
-    const withMetadata = addMetadataToNativeControl('bun-text', control, {
+    const output = stringify('bun-text', addMetadataToNativeControl('bun-text', control, {
       os: ['linux'],
       cpu: ['x64'],
       bin: { lodash: 'cli.js' },
-      peerDependencies: { peer: '^1.0.0' },
+    }))
+    expect(output).toContain('{ "os": "linux", "cpu": "x64", "bin": { "lodash": "cli.js" } }')
+  })
+
+  describe('the `workspaces` list of an installed npm package', () => {
+    const lockWith = (workspaces: unknown): string => JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root', version: '1.0.0', dependencies: { emmet: '^2.4.7' } },
+        'node_modules/emmet': {
+          version: '2.4.7',
+          resolved: 'https://registry.npmjs.org/emmet/-/emmet-2.4.7.tgz',
+          integrity: `sha512-${'A'.repeat(86)}==`,
+          workspaces,
+        },
+      },
+    }, null, 2) + '\n'
+
+    it('survives strict lockgraph output and the way back', () => {
+      const lock = lockWith(['./packages/scanner', './packages/abbreviation', './'])
+      const snapshot = stringify('lockgraph', parse('npm-3', lock))
+      expect(snapshot).toContain('workspaces.0=./packages/scanner\tworkspaces.1=./packages/abbreviation\tworkspaces.2=./')
+      expect(stringify('npm-3', parse('lockgraph', snapshot))).toBe(lock)
     })
-    const error = caught('bun-text', withMetadata)
+
+    it.each([
+      ['object', { packages: ['packages/*'] }],
+      ['empty', []],
+    ])('is kept by npm and named as lost by lockgraph in its %s form', (_form, workspaces) => {
+      const graph = parse('npm-3', lockWith(workspaces))
+      expect(stringify('npm-3', graph)).toBe(lockWith(workspaces))
+      expect(caught('lockgraph', graph).losses?.map(loss => loss.feature))
+        .toContain('package-entry:node_modules/emmet:workspaces')
+    })
+  })
+
+  it('refuses a peer that a mutation adds and the bun lock does not install', () => {
+    const control = parse('bun-text', fixture('bun-text.lock'))
+    const error = caught('bun-text', addMetadataToNativeControl('bun-text', control, {
+      peerDependencies: { peer: '^1.0.0' },
+    }))
     expect(error.code).toBe('IRREDUCIBLE_LOSS')
     expect(error.losses).toContainEqual(expect.objectContaining({
       class: 'inherent-meaningful',
-      feature: 'completeness-output-graph-mismatch',
-      diagnostic: expect.objectContaining({ code: 'COMPLETENESS_OUTPUT_GRAPH_MISMATCH' }),
+      feature: 'unmet-peer',
+      diagnostic: expect.objectContaining({ code: 'BUN_TEXT_PEER_DROPPED' }),
     }))
-    expect(error.losses?.some(loss => loss.feature.startsWith('metadata:'))).toBe(false)
   })
 
   it.each([
@@ -601,7 +641,6 @@ describe('strict projection gate', () => {
     'pnpm-v5',
     'pnpm-v6',
     'pnpm-v9',
-    'bun-text',
   ] as const)('%s rejects a held metadata fact its emitter cannot carry', format => {
     const error = caught(format, metadataGraph())
     expect(error.code).toBe('IRREDUCIBLE_LOSS')

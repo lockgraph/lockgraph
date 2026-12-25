@@ -258,7 +258,11 @@ node_modules/
 - **Find-up order.** A package's dependency resolves to the nearest copy: the
   package's own `node_modules` first, then its parent directory's, then each
   ancestor's, up to the project root. A lockfile records the tree, not the
-  edges, so a reader reconstructs each edge in this order. In lockfile v1 the
+  edges, so a reader reconstructs each edge in this order. Every enclosing
+  directory counts, not only `node_modules` ones: a workspace nested in another
+  workspace (`test/installation` inside `test`) reaches the outer workspace's
+  `node_modules` before the root's, in npm 8 and 11 alike; see
+  [npm-2 Quirks](../formats/npm-2.md#quirks). In lockfile v1 the
   tree is the nested `dependencies` object, and an entry's own nested
   `dependencies` are its own `node_modules`. npm 6 installs exactly the tree the
   lock records, and Node resolves the installed tree in this order. lockgraph's
@@ -568,7 +572,7 @@ Key interactions worth stating once:
   > **Measured** · npm 6.14.18, 11.21.3 · 2026-12-13 · one project with a production
   > dependency, two dev dependencies, two optional dependencies (one also a dependency
   > of the dev-only `chalk`) and a bundling dependency, written by each with
-  > `npm install --package-lock-only` (`src/test/resources/fixtures/npm-flags`). On 10
+  > `npm install --package-lock-only`. On 10
   > corpus locks, `npm ci` accepts lockgraph's same-format round trip, whose four
   > per-copy fields equal the input at every install path.
 
@@ -592,7 +596,7 @@ Key interactions worth stating once:
   flags from the tree and installs the same set either way.
 
   > **Measured** · npm 8.19.4, 11.21.3 · 2026-12-13 · the
-  > `src/test/resources/fixtures/npm-flags` project: npm 8 installs 14 packages
+  > same kind of project, with one bundling and two optional dependencies: npm 8 installs 14 packages
   > instead of 8 (`chalk`, `debug`, `ansi-styles`, `color-convert`, `color-name` and
   > `ms@2.1.2` added); npm 11 installs 8 in both cases.
 
@@ -764,6 +768,31 @@ integrity-origin rules are recorded in both versioned format specs and
 - **`workspaces` may be an object.** Besides the array form, npm accepts
   `{"packages": [...], "nohoist": [...]}`, and arborist itself writes it. A
   reader assuming an array will throw on real npm-authored fixtures.
+
+- **Arborist copies `workspaces` into every package's lock entry, not only the
+  root's.** It is one of the manifest keys `Shrinkwrap.metaFromNode` copies for
+  any node (with `license`, `engines`, `bin` and others), so a registry package
+  that declares workspaces keeps them in its `node_modules/<name>` entry. npm
+  ignores the field there. For a registry package this needs the full packument:
+  npm 10 and later read it, npm 7 to 9 read the abbreviated one, which has no
+  `workspaces`.
+
+  > **Measured** · npm 7.24.2, 8.19.4, 9.9.4, 10.9.11, 11.21.3 and 12.2.3 · 2026-12-24 ·
+  > `emmet@2.4.7` from the registry, a full install and `--package-lock-only`: 10, 11
+  > and 12 write the field, 7, 8 and 9 do not. The registry's full document has it on
+  > 12 of 67 versions, the abbreviated one on none.
+
+  > **Measured** · npm 8.19.4 and 11.21.3 · 2026-12-13 · a packed dependency
+  > with `"workspaces": ["vscode-extension"]` gets the field in its entry. With
+  > it deleted, `npm ci` passes and a write-enabled install does not restore it.
+
+- **A versionless root gets no `version` in the lock.** npm writes the root's
+  `version`, at the top level and in `packages[""]`, only when the root manifest
+  has one. A write-enabled install deletes an added `packages[""].version` that
+  the manifest does not have.
+
+  > **Measured** · npm 8.19.4 and 11.21.3 · 2026-12-13 · a root manifest
+  > `{"name": "probe-root", "private": true}`; `npm install --package-lock-only`.
 
 - **Tree shape is install-history-dependent.** Same `package.json`, different
   byte-level `package-lock.json` / `node_modules` nesting, depending on add

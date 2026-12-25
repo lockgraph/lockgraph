@@ -356,6 +356,7 @@ function sourceGraph(adapter: BerryAdapter, profile: CompatOracleCase): Graph {
       bundledDependencies: profile.manifest.bundledDependencies === undefined
         ? undefined
         : [...profile.manifest.bundledDependencies],
+      workspaces: profile.manifest.workspaces === undefined ? undefined : [...profile.manifest.workspaces],
     },
   )
   const lockfile = adapter.stringify(builder.seal()).replace(

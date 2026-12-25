@@ -50,7 +50,11 @@ describe('package metadata emitters', () => {
   it('reports native storage separately from canonical sidecar projection', () => {
     expectMetadataFields('npm-1', [])
     expectMetadataFields('yarn-classic', [])
-    expectMetadataFields('bun-text', ['bin', 'cpu', 'os', 'peerDependencies'])
+    const bunFields: PackageMetadataField[] = [
+      'bin', 'cpu', 'os', 'bundledDependencies', 'peerDependencies', 'peerDependenciesMeta',
+    ]
+    expectMetadataFields('bun-text', bunFields)
+    expectMetadataFields('bun-text-v2', [...bunFields, 'libc', 'hasInstallScript'])
   })
 
   it('emits every npm-2/3 supported field from canonical payload', () => {
@@ -64,6 +68,7 @@ describe('package metadata emitters', () => {
       os: ['linux'],
       libc: ['glibc'],
       hasInstallScript: true,
+      workspaces: ['packages/b', 'packages/a'],
       peerDependencies: { peer: '^1.0.0' },
       peerDependenciesMeta: { peer: { optional: true } },
     }
@@ -173,6 +178,7 @@ describe('package metadata emitters', () => {
       os: ['linux'],
       libc: ['glibc'],
       hasInstallScript: true,
+      workspaces: ['packages/b', 'packages/a'],
       bundledDependencies: ['bundled'],
       peerDependencies: { peer: '^1.0.0' },
       peerDependenciesMeta: { peer: { optional: true } },

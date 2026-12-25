@@ -4,8 +4,10 @@ import { sourceCapabilitiesOf } from './capabilities.ts'
 import { internalEvidenceOf, type InternalEvidenceState } from './evidence.ts'
 import {
   detectGraphFeatures,
+  METADATA_FEATURE_FIELDS,
   type GraphFeature,
   type GraphFeatureDetection,
+  type MetadataGraphFeature,
   type SidecarFeatureFact,
 } from './features.ts'
 import { completenessOf } from './profile.ts'
@@ -75,20 +77,9 @@ const nonRegistryTargets = new Set<TargetProfile['format']>([
   'pnpm-v5',
   'pnpm-v6',
   'pnpm-v9',
+  'pnpm-v13',
   'lockgraph',
 ])
-
-const metadataFeatureFields: Readonly<Record<MetadataGraphFeature, readonly PackageMetadataField[]>> = Object.freeze({
-  'metadata:engines': ['engines'],
-  'metadata:funding': ['funding'],
-  'metadata:license': ['license'],
-  'metadata:bin': ['bin'],
-  'metadata:deprecated': ['deprecated'],
-  'metadata:platform': ['cpu', 'os', 'libc'],
-  'metadata:install-script': ['hasInstallScript'],
-  'metadata:bundled-dependencies': ['bundledDependencies'],
-  'metadata:peer-declarations': ['peerDependencies', 'peerDependenciesMeta'],
-})
 
 const featureEvaluators: Record<GraphFeature, FeatureEvaluator> = {
   'edge:dep': edgeEvaluator('dep'),
@@ -224,6 +215,7 @@ const featureEvaluators: Record<GraphFeature, FeatureEvaluator> = {
   'metadata:platform': metadataEvaluator('metadata:platform'),
   'metadata:install-script': metadataEvaluator('metadata:install-script'),
   'metadata:bundled-dependencies': metadataEvaluator('metadata:bundled-dependencies'),
+  'metadata:workspaces': metadataEvaluator('metadata:workspaces'),
   'metadata:peer-declarations': metadataEvaluator('metadata:peer-declarations'),
 }
 
@@ -246,7 +238,6 @@ type FeatureEvaluator = (
   detection: GraphFeatureDetection,
 ) => RequirementAssessment
 
-type MetadataGraphFeature = Extract<GraphFeature, `metadata:${string}`>
 
 interface AssessmentContext {
   readonly graph: Graph
@@ -499,7 +490,7 @@ function metadataEvaluator(feature: MetadataGraphFeature): FeatureEvaluator {
     if (contract === 'snapshot' || contract === 'policy') {
       return requirement(`target-feature:${feature}`, 'satisfied', 'packageMetadata')
     }
-    const candidates = metadataFeatureFields[feature]
+    const candidates = METADATA_FEATURE_FIELDS[feature]
     const present = candidates.filter(field => [...graph.tarballs()]
       .some(([, payload]) => packageMetadataOfPayload(payload)[field] !== undefined))
     const unsupported = present.filter(field =>

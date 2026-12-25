@@ -34,6 +34,7 @@ const EXPECTED_FORMATS = [
   'npm-2',
   'npm-3',
   'npm-4',
+  'pnpm-v13',
   'pnpm-v5',
   'pnpm-v6',
   'pnpm-v9',
@@ -62,6 +63,7 @@ const EXPECTED_DETECTION_ORDER = [
   'yarn-berry-v6',
   'yarn-berry-v5',
   'yarn-berry-v4',
+  'pnpm-v13',
   'pnpm-v9',
   'pnpm-v6',
   'pnpm-v5',
@@ -140,6 +142,7 @@ describe('typed format registry — adapter state dispatch', () => {
     const pnpmFlat = parseFormat('pnpm-v6', inputFor('pnpm-v6'))
     expect(hasFormatAdapterState('pnpm-v6', pnpmFlat)).toBe(true)
     expect(hasFormatAdapterState('pnpm-v9', pnpmFlat)).toBe(true)
+    expect(hasFormatAdapterState('pnpm-v13', pnpmFlat)).toBe(true)
 
     const deno = parseFormat('deno-v5', inputFor('deno-v5'))
     expect(hasFormatAdapterState('deno-v2', deno)).toBe(true)

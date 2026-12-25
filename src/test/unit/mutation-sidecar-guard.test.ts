@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   LockfileError,
+  complete,
   enrich,
   modify,
   parse,
@@ -58,7 +59,6 @@ describe('strict mutation sidecar containment', () => {
   it.each([
     ['pnpm-v9', PNPM_V9],
     ['pnpm-v5', PNPM_V5],
-    ['bun-text', BUN],
   ] as const)('%s rejects a public mutation after native replay state is detached', (format, input) => {
     const error = strictError(format, input)
     expect(error.code).toBe('IRREDUCIBLE_LOSS')
@@ -66,7 +66,7 @@ describe('strict mutation sidecar containment', () => {
     expect(error.message).toContain('adapter state')
   })
 
-  it('covers every non-propagating public adapter, not only the three carrier repros', () => {
+  it('covers every non-propagating public adapter, not only the two carrier repros', () => {
     const fixtures: Array<[FormatId, string]> = [
       ['npm-1', fixture('simple/npm-1.lock')],
       ['npm-2', fixture('simple/npm-2.lock')],
@@ -74,7 +74,6 @@ describe('strict mutation sidecar containment', () => {
       ['pnpm-v5', fixture('simple/pnpm-v5.lock')],
       ['pnpm-v6', fixture('simple/pnpm-v6.lock')],
       ['pnpm-v9', fixture('simple/pnpm-v9.lock')],
-      ['bun-text', fixture('simple/bun-text.lock')],
     ]
     for (const [format, input] of fixtures) {
       const error = strictError(format, input)
@@ -136,6 +135,175 @@ describe('strict mutation sidecar containment', () => {
       const mutated = harmlessMutation(format, input)
       expect(() => stringify(format, mutated)).not.toThrow()
     }
+  })
+
+  it('carries every bun-text block across a mutation', () => {
+    expect(stringify('bun-text', harmlessMutation('bun-text', BUN)))
+      .toBe(stringify('bun-text', parse('bun-text', BUN)))
+  })
+
+  it('accepts a bun-text bump and a mutation after it', async () => {
+    const lock = JSON.stringify({
+      lockfileVersion: 1,
+      workspaces: { '': { name: 'root', dependencies: { ms: '^2.1.0' } } },
+      trustedDependencies: ['esbuild'],
+      packages: { ms: ['ms@2.1.2', '', {}, `sha512-${'A'.repeat(86)}==`] },
+    }, null, 2)
+    const integrity = `sha512-${'B'.repeat(85)}A==`
+    const next = {
+      name: 'ms',
+      version: '2.1.3',
+      tarball: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz',
+      integrity: { hashes: [{ algorithm: 'sha512', digest: Buffer.from(integrity.slice(7), 'base64').toString('hex'), origin: 'sri' }] },
+    } as const
+    const registry = {
+      async packument() { return { name: 'ms', distTags: { latest: '2.1.3' }, versions: { '2.1.3': next } } },
+      async resolve() { return next },
+    } as unknown as RegistryAdapter
+    const options = { target: 'bun-text', sources: { packuments: [registry] }, store: false } as const
+    const bumped = await modify(parse('bun-text', lock), {
+      kind: 'replaceVersion',
+      selector: { name: 'ms', fromRange: '2.1.2' },
+      to: '2.1.3',
+    }, options)
+
+    const output = stringify('bun-text', bumped.graph)
+    expect(output).toContain('"ms@2.1.3"')
+    expect(output).toContain(integrity)
+    expect(output).not.toContain('2.1.2')
+    expect(output).toContain('"trustedDependencies"')
+    const chained = bumped.graph.mutate(mutator => {
+      mutator.diagnostic({ code: 'TEST_MUTATION', severity: 'info', message: 'second mutation' })
+    }).graph
+    expect(stringify('bun-text', chained)).toBe(output)
+  })
+
+  it.each([
+    ['bun-text', {}],
+    ['bun-text-v2', { libc: 'musl', hasInstallScript: true }],
+  ] as const)('writes a bumped %s entry with the manifest fields bun keeps', async (format, onlyInV2) => {
+    const lock = JSON.stringify({
+      lockfileVersion: format === 'bun-text' ? 1 : 2,
+      workspaces: { '': { name: 'root', dependencies: { tool: '^1.0.0' } } },
+      packages: { tool: ['tool@1.0.0', '', {}, `sha512-${'A'.repeat(86)}==`] },
+    }, null, 2)
+    const hash = (algorithm: 'sha1' | 'sha512', length: number) =>
+      ({ algorithm, digest: 'ab'.repeat(length), origin: 'sri' }) as const
+    const next = {
+      name: 'tool',
+      version: '1.1.0',
+      tarball: 'https://registry.npmjs.org/tool/-/tool-1.1.0.tgz',
+      integrity: { hashes: [hash('sha1', 20), hash('sha512', 64)] },
+      engines: { node: '>=18' },
+      license: 'MIT',
+      peerDependencies: { react: '^18.0.0' },
+      peerDependenciesMeta: { react: { optional: true }, vue: { optional: true } },
+      os: ['linux'],
+      cpu: ['x64'],
+      libc: ['musl'],
+      hasInstallScript: true,
+      bin: { tool: 'cli.js' },
+    } as const
+    const registry = {
+      async packument() { return { name: 'tool', distTags: { latest: '1.1.0' }, versions: { '1.1.0': next } } },
+      async resolve() { return next },
+    } as unknown as RegistryAdapter
+    const options = { target: format, sources: { packuments: [registry] }, store: false } as const
+    const bumped = await modify(parse(format, lock), {
+      kind: 'replaceVersion',
+      selector: { name: 'tool', fromRange: '1.0.0' },
+      to: '1.1.0',
+    }, options)
+    const completed = await complete(bumped.graph, { ...options, seed: bumped.frontier, pruneOrphans: true })
+
+    const output = JSON.parse(stringify(format, completed.graph).replace(/,(\s*[}\]])/g, '$1'))
+    const inner = {
+      peerDependencies: { react: '^18.0.0', vue: '*' },
+      optionalPeers: ['react', 'vue'],
+      os: 'linux',
+      cpu: 'x64',
+      ...onlyInV2,
+      bin: { tool: 'cli.js' },
+    }
+    expect(output.packages).toEqual({
+      tool: ['tool@1.1.0', '', inner, `sha512-${Buffer.from('ab'.repeat(64), 'hex').toString('base64')}`],
+    })
+    expect(Object.keys(output.packages.tool[2])).toEqual(Object.keys(inner))
+  })
+
+  it('names the root peerDependencies a conversion from npm to bun-text drops', () => {
+    const lock = JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root', version: '1.0.0', peerDependencies: { ms: '^2.0.0' } },
+        'node_modules/ms': {
+          version: '2.1.3',
+          resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz',
+          integrity: `sha512-${'A'.repeat(86)}==`,
+          peer: true,
+        },
+      },
+    }, null, 2)
+    let error: unknown
+    try { stringify('bun-text', parse('npm-3', lock)) } catch (caught) { error = caught }
+    expect(error).toBeInstanceOf(LockfileError)
+    expect((error as LockfileError).losses?.map(loss => loss.feature)).toContain('root-entry:peerDependencies')
+  })
+
+  describe('a bumped bun-text package', () => {
+    const sri = (character: string): string => `sha512-${character.repeat(86)}==`
+    const lock = JSON.stringify({
+      lockfileVersion: 1,
+      workspaces: { '': { name: 'root', dependencies: { tool: '^1.0.0', helper: '^1.0.0' } } },
+      packages: {
+        helper: ['helper@1.0.0', '', {}, sri('A')],
+        tool: ['tool@1.0.0', '', {}, sri('A')],
+      },
+    }, null, 2)
+
+    async function bumpTool(manifest: Record<string, unknown>) {
+      const next = {
+        name: 'tool',
+        version: '1.1.0',
+        tarball: 'https://registry.npmjs.org/tool/-/tool-1.1.0.tgz',
+        integrity: { hashes: [{ algorithm: 'sha512', digest: 'ab'.repeat(64), origin: 'sri' }] },
+        ...manifest,
+      }
+      const helper = { name: 'helper', version: '1.0.0', integrity: { hashes: [] } }
+      const registry = {
+        async packument(name: string) {
+          return name === 'tool'
+            ? { name, distTags: { latest: '1.1.0' }, versions: { '1.1.0': next } }
+            : { name, distTags: { latest: '1.0.0' }, versions: { '1.0.0': helper } }
+        },
+        async resolve(name: string) { return name === 'tool' ? next : helper },
+      } as unknown as RegistryAdapter
+      const options = { target: 'bun-text', sources: { packuments: [registry] }, store: false } as const
+      const bumped = await modify(parse('bun-text', lock), {
+        kind: 'replaceVersion', selector: { name: 'tool', fromRange: '1.0.0' }, to: '1.1.0',
+      }, options)
+      return (await complete(bumped.graph, { ...options, seed: bumped.frontier, pruneOrphans: true })).graph
+    }
+    const packagesOf = (output: string) => JSON.parse(output.replace(/,(\s*[}\]])/g, '$1')).packages
+
+    it('keeps what it bundles under its own key, marked bundled', async () => {
+      const graph = await bumpTool({ dependencies: { helper: '^1.0.0' }, bundledDependencies: ['helper'] })
+      const packages = packagesOf(stringify('bun-text', graph))
+      expect(packages['tool/helper']).toEqual(['helper@1.0.0', '', { bundled: true }, sri('A')])
+      expect(packages.helper).toEqual(['helper@1.0.0', '', {}, sri('A')])
+    })
+
+    it('refuses a required peer the lock does not install, since bun cannot read such a lock', async () => {
+      const graph = await bumpTool({ peerDependencies: { absent: '^1.0.0', helper: '^1.0.0' } })
+      expect(() => stringify('bun-text', graph)).toThrow(LockfileError)
+      const diagnostics: { code: string; subject?: unknown }[] = []
+      const output = stringify('bun-text', graph, { strict: false, onDiagnostic: item => diagnostics.push(item) })
+      expect(packagesOf(output).tool[2]).toEqual({ peerDependencies: { helper: '^1.0.0' } })
+      expect(diagnostics).toContainEqual(expect.objectContaining({ code: 'BUN_TEXT_PEER_DROPPED', subject: 'tool@1.1.0' }))
+    })
   })
 
   it('accepts a yarn-classic bump that leaves no recorded descriptor to carry', async () => {

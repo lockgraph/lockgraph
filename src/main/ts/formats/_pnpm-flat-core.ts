@@ -99,13 +99,15 @@ import {
 } from '../recipe/unresolved-dependency.ts'
 import { readWorkspaceFileBytes } from './_path.ts'
 import { optimizeUnreachable } from './_optimize.ts'
-import { readYaml, emitYaml, flowMap, quoted, type YamlMap } from './_pnpm-yaml.ts'
+import { readV13, writeV13 } from './_pnpm-v13-document.ts'
+import { readYaml, emitYaml, flowMap, quoted, withoutYamlStyle, type YamlMap } from './_pnpm-yaml.ts'
 import {
   captureUnknownTopLevel,
   mergeUnknownTopLevel,
   unknownTopLevelSubjects,
   type UnknownTopLevelState,
 } from './_unknown-top-level.ts'
+import { trimTrailing } from '../recipe/trim-trailing.ts'
 
 // === CONSTANTS ==============================================================
 
@@ -133,11 +135,21 @@ const TOP_LEVEL_ORDER_V6: readonly string[] = [
   'dependencies',
   'devDependencies',
   'optionalDependencies',
+  'dependenciesMeta',
   'importers',
   'packages',
+  'publishDirectory',
 ]
 
 const TOP_LEVEL_SECTION_KEYS: readonly string[] = ['importers', 'packages', 'snapshots']
+
+/**
+ * pnpm compares these with its configuration and refuses a v13 lock without them. Other
+ * formats say nothing about them, so the defaults of pnpm 12 stand in.
+ */
+const V13_SETTINGS: YamlMap = {
+  autoDedupe: false, dedupeInjectedDeps: true, dedupePeerDependents: true, linkWorkspacePackages: false,
+}
 
 const PROFILE_TABLE: { readonly [K in PnpmLayoutProfileTag]: PnpmLayoutShape } = {
   'v6-collapsed-root': {
@@ -163,6 +175,21 @@ const PROFILE_TABLE: { readonly [K in PnpmLayoutProfileTag]: PnpmLayoutShape } =
     diagnosticPrefix: 'PNPM_V9',
     topLevelOrder: TOP_LEVEL_ORDER_V9,
     topLevelSectionKeys: TOP_LEVEL_SECTION_KEYS,
+  },
+  // v13 holds the lock of v9 in another document, so only the text differs here.
+  'v13-projects': {
+    lockfileVersion: '13.0',
+    topLevelShape: 'importers-always',
+    packagesKeyShape: 'bare-at',
+    peerContextLocation: 'snapshots-keys',
+    hasSnapshots: true,
+    inlineTransitives: false,
+    devFlag: false,
+    diagnosticPrefix: 'PNPM_V13',
+    topLevelOrder: TOP_LEVEL_ORDER_V9,
+    topLevelSectionKeys: TOP_LEVEL_SECTION_KEYS,
+    document: { read: readV13, write: writeV13 },
+    ownSettings: V13_SETTINGS,
   },
 }
 
@@ -252,10 +279,11 @@ export interface PnpmSettings {
 export type PnpmLayoutProfile =
   | { readonly profile: 'v6-collapsed-root' }
   | { readonly profile: 'v9-importers-snapshots' }
+  | { readonly profile: 'v13-projects' }
 
 export type PnpmLayoutProfileTag = PnpmLayoutProfile['profile']
 
-export type PnpmDiagnosticPrefix = 'PNPM_V9' | 'PNPM_V6'
+export type PnpmDiagnosticPrefix = 'PNPM_V13' | 'PNPM_V9' | 'PNPM_V6'
 
 export interface PnpmNodeSidecar {
   /** Verbatim v9 `snapshots` key. The Graph NodeId intentionally erases
@@ -313,6 +341,15 @@ export interface PnpmNodeSidecar {
    * reached snapshot as mandatory and fetches a tarball the source install
    * never needed. */
   optional?: boolean
+  /** What the entries record beyond the fields the model knows. */
+  unmodeled?: PnpmUnmodeledFields
+}
+
+/** Recorded fields the graph has no place for, written back in pnpm output only. */
+export interface PnpmUnmodeledFields {
+  readonly entry?: YamlMap
+  readonly resolution?: YamlMap
+  readonly snapshot?: YamlMap
 }
 
 export interface PnpmEdgeSidecar {
@@ -326,6 +363,8 @@ export interface PnpmEdgeSidecar {
 
 export interface PnpmSidecar {
   rootId: string
+  /** The version of the lockfile this state was read from. */
+  lockfileVersion?: string
   settings: PnpmSettings
   importerPaths: string[]
   importerByPath: Map<string, string>
@@ -367,6 +406,14 @@ export interface PnpmSidecar {
    * verbatim or dropping keys → frozen mismatch. Reconstructed from defaults
    * cross-PM (no verbatim block). */
   settingsVerbatim?: YamlMap
+  /** What an importer records beside its dependencies (`dependenciesMeta`,
+   * `publishDirectory`), by importer path. */
+  importerFields?: ReadonlyMap<string, YamlMap>
+  /** The document pnpm keeps in front of the lock for its own needs
+   * (`configDependencies`, the pinned pnpm), with both `---` lines. */
+  bootDocument?: string
+  /** The peer groups behind each hashed suffix, which v13 spells out. */
+  peerHashes?: ReadonlyMap<string, readonly string[]>
   /** Producer-tolerated, adapter-unknown project-level keys. Same-format only. */
   unknownTopLevel?: UnknownTopLevelState
 }
@@ -420,7 +467,7 @@ export type PatchMatcher =
  */
 interface PnpmLayoutShape {
   /** Quoted-string scalar literal on the `lockfileVersion:` line. */
-  readonly lockfileVersion: '9.0' | '6.0'
+  readonly lockfileVersion: '13.0' | '9.0' | '6.0'
   /** Single-importer behaviour. */
   readonly topLevelShape: 'importers-always' | 'dependencies-collapsed'
   /** `packages` map key shape. */
@@ -439,6 +486,13 @@ interface PnpmLayoutShape {
   readonly topLevelOrder: readonly string[]
   /** Top-level keys whose children get a blank line before each entry. */
   readonly topLevelSectionKeys: readonly string[]
+  /** Set when the file is another document than the one the core works with. */
+  readonly document?: {
+    readonly read: typeof readV13
+    readonly write: typeof writeV13
+  }
+  /** Settings only this format has to record, with their defaults. */
+  readonly ownSettings?: YamlMap
 }
 
 interface ParsedPackagesOrSnapshotKey {
@@ -503,6 +557,20 @@ export function adapterStateSubjects(graph: Graph): readonly string[] {
   return unknownTopLevelSubjects(sidecarByGraph.get(graph)?.unknownTopLevel)
 }
 
+/**
+ * What only pnpm acts on: its boot document and the importer fields beside the
+ * dependencies. Another manager resolves the same packages without them, so
+ * output for one leaves them out with a warning instead of refusing. v6 has the
+ * importer fields too.
+ */
+export function pnpmOnlySubjects(graph: Graph, target: string): readonly string[] {
+  const sidecar = sidecarByGraph.get(graph)
+  const importerFields = target === 'pnpm-v6' ? undefined : sidecar?.importerFields
+  const importerSubjects = [...importerFields ?? []].flatMap(([path, fields]) =>
+    Object.keys(fields).sort().map(key => `importer[${path}]:${key}`))
+  return sidecar?.bootDocument === undefined ? importerSubjects : [...importerSubjects, 'document:boot']
+}
+
 export function rebindAdapterState(
   source: Graph,
   target: Graph,
@@ -529,10 +597,16 @@ function rememberSidecar(graph: Graph, sidecar: PnpmSidecar): void {
 /** Detects whether input belongs to the configured pnpm layout. */
 export function checkFamily(input: string, profile: PnpmLayoutProfile): boolean {
   const shape = resolveProfile(profile)
+  // The boot document has a version of its own, which need not be the lock's.
+  const lockfile = /^\uFEFF?---/.test(input) ? splitBootDocument(normalizeLineEndings(input)).lockfile : input
   // The quoted version literal is the family discriminator; v5 uses a decimal.
+  // The indent stops at the line break, so a run of blank lines is read once.
   const escaped = shape.lockfileVersion.replace(/\./g, '\\.')
-  const re = new RegExp(`^\\s*lockfileVersion\\s*:\\s*['"]${escaped}['"]`, 'm')
-  return re.test(input)
+  const re = new RegExp(`^[^\\S\\r\\n\\u2028\\u2029]*lockfileVersion\\s*:\\s*['"]${escaped}['"]`, 'm')
+  if (re.test(lockfile)) return true
+  // A document that is not YAML is JSON, which quotes its keys.
+  return shape.document !== undefined
+    && new RegExp(`(?:^|[{,])[^\\S\\r\\n\\u2028\\u2029]*"lockfileVersion"\\s*:\\s*"${escaped}"`, 'm').test(lockfile)
 }
 
 /** Parses the configured pnpm layout while preserving adapter sidecar state. */
@@ -653,7 +727,8 @@ function createPnpmParseContext(
   profile: PnpmLayoutProfile,
 ): PnpmParseContext {
   const shape = resolveProfile(profile)
-  const yaml = readYaml(normalizeLineEndings(input))
+  const { bootDocument, lockfile } = splitBootDocument(normalizeLineEndings(input))
+  const { document: yaml, peerHashes } = shape.document?.read(lockfile) ?? { document: readYaml(lockfile) }
   if (yaml.lockfileVersion !== shape.lockfileVersion) {
     throw new LockfileError({
       code: 'FORMAT_MISMATCH',
@@ -662,6 +737,8 @@ function createPnpmParseContext(
   }
 
   const sidecar = capturePnpmParseSidecar(yaml, shape)
+  if (bootDocument !== undefined) sidecar.bootDocument = bootDocument
+  if (peerHashes !== undefined && peerHashes.size > 0) sidecar.peerHashes = peerHashes
   const packagesMap = isPlainObject(yaml.packages) ? yaml.packages : {}
   return {
     options,
@@ -683,6 +760,16 @@ function createPnpmParseContext(
   }
 }
 
+/** pnpm writes `---`, its boot document, `---` and the lock, or the lock alone. */
+function splitBootDocument(input: string): { bootDocument?: string; lockfile: string } {
+  if (!input.startsWith('---\n')) return { lockfile: input }
+  const separator = '\n---\n'
+  const end = input.indexOf(separator, '---'.length)
+  if (end < 0) return { lockfile: input }
+  const start = end + separator.length
+  return { bootDocument: input.slice(0, start), lockfile: input.slice(start) }
+}
+
 /** `resolution: {type: directory}` — the pnpm `file:<dir>` local-package shape. */
 function recordDirectoryResolution(
   context: PnpmParseContext,
@@ -700,6 +787,7 @@ function recordDirectoryResolution(
 function capturePnpmParseSidecar(yaml: YamlMap, shape: PnpmLayoutShape): PnpmSidecar {
   const sidecar: PnpmSidecar = {
     rootId: '',
+    lockfileVersion: shape.lockfileVersion,
     settings: extractSettings(yaml.settings),
     importerPaths: [],
     importerByPath: new Map<string, string>(),
@@ -865,7 +953,38 @@ function addPnpmSnapshotPackageNodes(context: PnpmParseContext): void {
     if (isPlainObject(snapEntry) && snapEntry.optional === true && nodeSidecar !== undefined) {
       nodeSidecar.optional = true
     }
+    captureUnmodeledFields(nodeSidecar, pkgEntry, snapEntry)
   }
+}
+
+const MODELED_ENTRY_KEYS: ReadonlySet<string> = new Set([
+  'resolution', 'engines', 'cpu', 'os', 'libc', 'deprecated', 'hasBin', 'requiresBuild',
+  'peerDependencies', 'peerDependenciesMeta', 'dependencies', 'optionalDependencies',
+  'transitivePeerDependencies', 'dev', 'optional',
+])
+const MODELED_RESOLUTION_KEYS: ReadonlySet<string> = new Set(['integrity', 'tarball', 'directory', 'gitHosted'])
+const DEPENDENCY_BLOCKS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
+const MODELED_IMPORTER_KEYS: ReadonlySet<string> = new Set(DEPENDENCY_BLOCKS)
+
+/** The fields of `entry` the model has no place for; undefined when there are none. */
+function unmodeledFields(entry: unknown, isModeled: (key: string, value: unknown) => boolean): YamlMap | undefined {
+  if (!isPlainObject(entry)) return undefined
+  const fields = Object.entries(entry).filter(([key, value]) => !isModeled(key, value))
+  return fields.length === 0 ? undefined : Object.fromEntries(fields)
+}
+
+function captureUnmodeledFields(nodeSc: PnpmNodeSidecar | undefined, pkgEntry: unknown, snapEntry: unknown): void {
+  if (nodeSc === undefined) return
+  // pnpm copies `libc` from the manifest, where it may be a string instead of a list.
+  const entry = unmodeledFields(pkgEntry, (key, value) => (MODELED_ENTRY_KEYS.has(key) && !(key === 'libc' && typeof value === 'string'))
+    || (key === 'name' && nodeSc.nativeName !== undefined)
+    || (key === 'version' && nodeSc.nativeVersion !== undefined)
+    || (key === 'prepare' && nodeSc.prepare !== undefined))
+  const resolution = unmodeledFields(isPlainObject(pkgEntry) ? pkgEntry.resolution : undefined,
+    (key, value) => MODELED_RESOLUTION_KEYS.has(key) || (key === 'type' && value === 'directory'))
+  const snapshot = unmodeledFields(snapEntry, key => MODELED_ENTRY_KEYS.has(key))
+  if (entry === undefined && resolution === undefined && snapshot === undefined) return
+  nodeSc.unmodeled = { entry, resolution, snapshot }
 }
 
 /**
@@ -1075,6 +1194,10 @@ interface PnpmImporterEdgeInput {
 /** Wire every importer dependency after the package node set is complete. */
 function addPnpmImporterEdges(context: PnpmParseContext): void {
   const { importerPaths, effectiveImporters, sidecar } = context
+  sidecar.importerFields = new Map(importerPaths.flatMap(path => {
+    const fields = unmodeledFields(effectiveImporters[path], key => MODELED_IMPORTER_KEYS.has(key))
+    return fields === undefined ? [] : [[path, fields] as const]
+  }))
   for (const importerPath of importerPaths) {
     const srcId = sidecar.importerByPath.get(importerPath)
     if (srcId === undefined) continue
@@ -1161,13 +1284,17 @@ function addPnpmWorkspaceImporterDependency(
   const workspaceRange = targetVersion !== undefined && targetVersion !== ''
     ? { specifier: rawSpecifier, resolvedVersion: targetVersion }
     : { specifier: rawSpecifier }
+  // A second name for the same workspace is an edge of its own.
+  const edgeKey = `${srcId}\0${kind}\0${targetId}\0`
+  const alias = sidecar.importerEdges.has(edgeKey) ? depName : undefined
   const attrs = {
     range: specifier ?? version,
     workspace: true,
     workspaceRange,
+    ...(alias === undefined ? {} : { alias }),
   }
   if (!addPnpmImporterEdge(builder, { srcId, targetId, kind, attrs })) return
-  sidecar.importerEdges.set(`${srcId}\0${kind}\0${targetId}\0`, {
+  sidecar.importerEdges.set(`${edgeKey}${alias ?? ''}`, {
     slot: depName,
     resolvedVersion: version,
     specifier,
@@ -1761,20 +1888,15 @@ function parsedPeerAttrs(
   return attrs
 }
 
+/** Without `importers` the fields of the single project stand at the top level. */
 function isCollapsedRoot(yaml: Record<string, unknown>, shape: PnpmLayoutShape): boolean {
-  if (shape.topLevelShape !== 'dependencies-collapsed') return false
-  // Collapsed root iff there is no `importers` block AND there is at least
-  // one top-level dep block (or empty stylé — treat as collapsed root).
-  if (yaml.importers !== undefined) return false
-  return yaml.dependencies !== undefined || yaml.devDependencies !== undefined || yaml.optionalDependencies !== undefined
+  return shape.topLevelShape === 'dependencies-collapsed' && yaml.importers === undefined
 }
 
+const IMPORTER_KEYS = [...DEPENDENCY_BLOCKS, 'dependenciesMeta', 'publishDirectory'] as const
+
 function buildCollapsedRootImporter(yaml: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  if (yaml.dependencies !== undefined) out.dependencies = yaml.dependencies
-  if (yaml.devDependencies !== undefined) out.devDependencies = yaml.devDependencies
-  if (yaml.optionalDependencies !== undefined) out.optionalDependencies = yaml.optionalDependencies
-  return out
+  return Object.fromEntries(IMPORTER_KEYS.flatMap(key => (yaml[key] === undefined ? [] : [[key, yaml[key]]])))
 }
 
 function importerSpec(value: unknown): { specifier?: string; version: string } | undefined {
@@ -2167,17 +2289,23 @@ function writePnpmStringifyMetadata(context: PnpmStringifyContext): void {
     ...sidecar?.settings,
     ...options.settings,
   }
+  const sameVersion = sidecar?.lockfileVersion === shape.lockfileVersion
+  const added = sameVersion ? {} : shape.ownSettings
+  // Like pnpm, leave out what only a v13 lock has to record.
+  const recorded = Object.entries(sidecar?.settingsVerbatim ?? {}).filter(([key]) =>
+    sameVersion || sidecar?.lockfileVersion !== PROFILE_TABLE['v13-projects'].lockfileVersion || !(key in V13_SETTINGS))
   out.settings = (
     sidecar?.settingsVerbatim !== undefined
-      ? { ...sidecar.settingsVerbatim, ...options.settings }
+      ? { ...added, ...Object.fromEntries(recorded), ...options.settings }
       : {
+          ...added,
           autoInstallPeers: settings.autoInstallPeers ?? true,
           excludeLinksFromLockfile: settings.excludeLinksFromLockfile ?? false,
         }
   ) as YamlMap
 
   if (Object.keys(effectiveOverrides).length > 0) {
-    out.overrides = sortRecord(effectiveOverrides) as YamlMap
+    out.overrides = inRecordedOrder(effectiveOverrides, sidecar?.overrides) as YamlMap
   }
   if (sidecar?.catalogs !== undefined && Object.keys(sidecar.catalogs).length > 0) {
     out.catalogs = sidecar.catalogs
@@ -2193,6 +2321,16 @@ function writePnpmStringifyMetadata(context: PnpmStringifyContext): void {
   }
 }
 
+/** pnpm keeps the overrides as the project configures them; added ones follow, sorted. */
+export function inRecordedOrder(
+  overrides: Record<string, string>,
+  recorded: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  const added = Object.fromEntries(Object.entries(overrides).filter(([key]) => recorded?.[key] === undefined))
+  const kept = Object.keys(recorded ?? {}).filter(key => overrides[key] !== undefined).map(key => [key, overrides[key]!] as const)
+  return { ...Object.fromEntries(kept), ...sortRecord(added) }
+}
+
 /** Emit importer dependency blocks, including pnpm v6's single-root collapse. */
 function writePnpmStringifyImporters(context: PnpmStringifyContext): void {
   const {
@@ -2206,21 +2344,16 @@ function writePnpmStringifyImporters(context: PnpmStringifyContext): void {
     workspaceNodes,
     out,
   } = context
-  const rootImporterEntry = buildImporterEntry(
-    graph,
-    sidecar,
-    workspacePeerProjection,
-    rootNode,
-    '.',
-    options.overrides,
-    internal.workspaceNames,
-  )
+  const importerEntry = (node: Node | undefined, path: string): YamlMap => {
+    const entry = buildImporterEntry(
+      graph, sidecar, workspacePeerProjection, node, path, options.overrides, internal.workspaceNames)
+    // pnpm 10 and later sort these fields, `dependenciesMeta` before `devDependencies`.
+    return shape.hasSnapshots ? sortRecord(entry) as YamlMap : entry
+  }
+  const rootImporterEntry = importerEntry(rootNode, '.')
 
   if (shape.topLevelShape === 'dependencies-collapsed' && workspaceNodes.length === 0) {
-    for (const block of ['dependencies', 'devDependencies', 'optionalDependencies'] as const) {
-      const value = rootImporterEntry[block]
-      if (value !== undefined) out[block] = value
-    }
+    Object.assign(out, rootImporterEntry)
     return
   }
 
@@ -2229,15 +2362,7 @@ function writePnpmStringifyImporters(context: PnpmStringifyContext): void {
   }
   for (const workspaceNode of workspaceNodes) {
     const workspacePath = workspaceNode.workspacePath ?? workspaceNode.name
-    importers[workspacePath] = buildImporterEntry(
-      graph,
-      sidecar,
-      workspacePeerProjection,
-      workspaceNode,
-      workspacePath,
-      options.overrides,
-      internal.workspaceNames,
-    )
+    importers[workspacePath] = importerEntry(workspaceNode, workspacePath)
   }
   out.importers = sortRecord(importers) as YamlMap
 }
@@ -2321,12 +2446,17 @@ function emitPnpmStringifyResult(context: PnpmStringifyContext): string {
     workspacePeerProjection,
   })
   const merged = mergeUnknownTopLevel(out, sidecar?.unknownTopLevel)
-  const text = emitYaml(merged, {
+  const lockfile = shape.document?.write(
+    withoutYamlStyle(merged) as YamlMap,
+    { peerHashes: sidecar?.peerHashes, fromPnpm: sidecar !== undefined },
+  ) ?? emitYaml(merged, {
     topLevelOrder: sidecar?.unknownTopLevel === undefined
       ? shape.topLevelOrder
       : Object.keys(merged),
     topLevelSectionKeys: shape.topLevelSectionKeys,
   })
+  // Before v9 pnpm expects a single document.
+  const text = `${shape.hasSnapshots ? sidecar?.bootDocument ?? '' : ''}${lockfile}`
   return options.lineEnding === 'crlf' ? text.replace(/\n/g, '\r\n') : text
 }
 
@@ -2743,8 +2873,22 @@ function buildImporterEntry(
       entry[blockName] = sortRecord(block) as YamlMap
     }
   }
+  writeImporterFields(entry, sidecar?.importerFields?.get(importerPath))
 
   return entry
+}
+
+/** Writes back what the importer records beside its dependencies. */
+function writeImporterFields(entry: YamlMap, fields: YamlMap | undefined): void {
+  if (fields === undefined) return
+  const { dependenciesMeta, ...rest } = fields
+  if (isPlainObject(dependenciesMeta)) {
+    // The flags of a dependency that is gone would describe nothing.
+    const declared = new Set(Object.values(entry).flatMap(block => Object.keys(block as YamlMap)))
+    const meta = Object.entries(dependenciesMeta).filter(([name]) => declared.has(name))
+    if (meta.length > 0) entry.dependenciesMeta = Object.fromEntries(meta)
+  }
+  Object.assign(entry, rest)
 }
 
 function nodeIdToImporterVersion(node: Node, projection: PnpmWorkspacePeerProjection): string {
@@ -2801,6 +2945,16 @@ function createPackageEntryContext(
 }
 
 function writePackageResolution(context: PackageEntryContext): void {
+  writeModeledResolution(context)
+  const recorded = context.nodeSc?.unmodeled?.resolution
+  if (recorded === undefined) return
+  const modeled = withoutYamlStyle(context.entry.resolution ?? {}) as YamlMap
+  const resolution = sortRecord({ ...recorded, ...modeled }) as YamlMap
+  // pnpm writes the resolutions that hold maps as a block and the others on one line.
+  context.entry.resolution = recorded.type === 'variations' || recorded.type === 'binary' ? resolution : flowMap(resolution)
+}
+
+function writeModeledResolution(context: PackageEntryContext): void {
   const { entry, representative, tarball, nodeSc } = context
   const nativeResolution = tarball?.nativeResolution
   const nativeIsPnpmUrl = nativeResolution !== undefined
@@ -2851,6 +3005,10 @@ function writePackageMetadata(context: PackageEntryContext): void {
   if (os !== undefined && os.length > 0) entry.os = os.slice()
   if (cpu !== undefined && cpu.length > 0) entry.cpu = cpu.slice()
   if (libc !== undefined && libc.length > 0) entry.libc = libc.slice()
+  const { specifiers, ...unmodeled } = nodeSc?.unmodeled?.entry ?? {}
+  Object.assign(entry, unmodeled)
+  // Only the v13 document can say what a directory package declares.
+  if (specifiers !== undefined && context.shape.document !== undefined) entry.specifiers = specifiers
   const peerDependencies = nodeSc?.peerDependencies
     ?? context.projection.ownerPeerDependencies.get(context.representative.id)
     ?? tarball?.peerDependencies
@@ -3045,7 +3203,7 @@ function buildSnapshotEntry(
   // blocks and `transitivePeerDependencies`.
   if (nodeSc?.optional === true) entry.optional = true
 
-  return entry
+  return { ...nodeSc?.unmodeled?.snapshot, ...entry }
 }
 
 // stringify-side: pnpm v6/v9 SUPPORT patch slots via the
@@ -3411,8 +3569,9 @@ export function resolvePnpmWorkspacePeerProjection(
 // (e.g. pnpm-v5 standalone-fit). They are NOT part of the
 // interop surface — they remain prefixed-private (`_pnpm-flat-core`)
 // module-naming convention.
+/** The text with `\n` line endings and no byte order mark. */
 export function normalizeLineEndings(input: string): string {
-  return input.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  return input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
 }
 
 export const cmpStr = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0
@@ -3505,7 +3664,7 @@ export function encodeWorkspaceDirectory(directory: string): string {
   let out = directory.replace(/[<>:"\/\\|?*\u0000-\u001f]/g, '+')
   out = out.replace(/[\u0000-\u001f\u0080-\u009f]/g, '+')
   out = out.replace(/^\.+/, '+')
-  out = out.replace(/\.+$/, '')
+  out = trimTrailing(out, '.')
   out = out.replace(/\+{2,}/g, '+')
   if (out.length > 1) out = out.replace(/^\+|\+$/g, '')
   if (/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(out)) out += '+'
@@ -3763,6 +3922,7 @@ export function tarballPayloadOf(
   if (Array.isArray(entry.cpu)) payload.cpu = (entry.cpu as string[]).slice()
   if (Array.isArray(entry.os)) payload.os = (entry.os as string[]).slice()
   if (Array.isArray(entry.libc)) payload.libc = (entry.libc as string[]).slice()
+  else if (typeof entry.libc === 'string') payload.libc = [entry.libc]
   if (entry.hasBin === true) payload.bin = 'true'
   if (typeof entry.deprecated === 'string') payload.deprecated = entry.deprecated
   return Object.keys(payload).length === 0 ? undefined : payload

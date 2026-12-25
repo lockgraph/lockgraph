@@ -8,7 +8,7 @@ import type {
 import type { FormatId } from '../api/format-contract.ts'
 import { emitBerryChecksum, emitSri } from '../recipe/integrity.ts'
 import { evidenceOf, internalEvidenceOf } from './evidence.ts'
-import { detectGraphFeatures, type GraphFeature } from './features.ts'
+import { detectGraphFeatures, METADATA_FEATURE_FIELDS, type GraphFeature } from './features.ts'
 import { targetProfileOf } from './targets.ts'
 import type { TargetRequest } from './types.ts'
 import { stripRegistrySha1Fragment } from '../recipe/resolution.ts'
@@ -27,19 +27,7 @@ export interface ProjectionResult {
   readonly losses: readonly ProjectionLoss[]
 }
 
-const metadataFeatureFields: Readonly<Record<Extract<GraphFeature, `metadata:${string}`>, readonly PackageMetadataField[]>> = Object.freeze({
-  'metadata:engines': ['engines'],
-  'metadata:funding': ['funding'],
-  'metadata:license': ['license'],
-  'metadata:bin': ['bin'],
-  'metadata:deprecated': ['deprecated'],
-  'metadata:platform': ['cpu', 'os', 'libc'],
-  'metadata:install-script': ['hasInstallScript'],
-  'metadata:bundled-dependencies': ['bundledDependencies'],
-  'metadata:peer-declarations': ['peerDependencies', 'peerDependenciesMeta'],
-})
-
-const metadataFeatures = new Set<GraphFeature>(Object.keys(metadataFeatureFields) as GraphFeature[])
+const metadataFeatures = new Set<GraphFeature>(Object.keys(METADATA_FEATURE_FIELDS) as GraphFeature[])
 
 const yarnMetadataDropTargets = Object.freeze(new Set<FormatId>([
   'yarn-classic',
@@ -56,20 +44,27 @@ const yarnClassicMetadataDropTargets = Object.freeze(new Set<FormatId>([
   'yarn-classic',
 ]))
 
+const yarnAndBunMetadataDropTargets = Object.freeze(new Set<FormatId>([
+  ...yarnMetadataDropTargets,
+  'bun-text',
+  'bun-text-v2',
+]))
+
 /** Frozen-clean metadata drops verified per (field, target) pair. This is an
  * explicit allowlist, not the complement of the target capability table. */
 const structuralExpectedMetadataDrops: ReadonlyMap<PackageMetadataField, ReadonlySet<FormatId>> =
   new Map([
-    ['engines', yarnMetadataDropTargets],
-    ['funding', yarnMetadataDropTargets],
-    ['license', yarnMetadataDropTargets],
-    ['deprecated', yarnMetadataDropTargets],
+    ['engines', yarnAndBunMetadataDropTargets],
+    ['funding', yarnAndBunMetadataDropTargets],
+    ['license', yarnAndBunMetadataDropTargets],
+    ['deprecated', yarnAndBunMetadataDropTargets],
     ['bin', yarnClassicMetadataDropTargets],
     ['cpu', yarnClassicMetadataDropTargets],
     ['os', yarnClassicMetadataDropTargets],
-    ['libc', yarnClassicMetadataDropTargets],
-    ['hasInstallScript', yarnClassicMetadataDropTargets],
+    ['libc', new Set<FormatId>([...yarnClassicMetadataDropTargets, 'bun-text'])],
+    ['hasInstallScript', new Set<FormatId>([...yarnClassicMetadataDropTargets, 'bun-text'])],
     ['bundledDependencies', yarnClassicMetadataDropTargets],
+    ['workspaces', yarnAndBunMetadataDropTargets],
     ['peerDependencies', yarnClassicMetadataDropTargets],
     ['peerDependenciesMeta', yarnClassicMetadataDropTargets],
   ])
@@ -301,7 +296,7 @@ function metadataPreflight(
   if (target.ambiguousCapabilities.has('metadataFields')) return []
   const losses: ProjectionLoss[] = []
   for (const feature of [...features].filter(item => metadataFeatures.has(item)).sort()) {
-    const fields = metadataFeatureFields[feature as keyof typeof metadataFeatureFields]
+    const fields = METADATA_FEATURE_FIELDS[feature as keyof typeof METADATA_FEATURE_FIELDS]
     const present = fields.filter(field => [...graph.tarballs()].some(([, payload]) =>
       payload[field] !== undefined))
     const unsupported = present.filter(field => !target.capabilities.metadataFields.has(field))

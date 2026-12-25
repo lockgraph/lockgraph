@@ -11,6 +11,7 @@ import {
   type SourceEntry,
   type SourceLocalReason,
 } from './scanners.ts'
+import { trimTrailing } from '../recipe/trim-trailing.ts'
 
 export type SourceStatus =
   | 'rewritten'
@@ -87,7 +88,7 @@ function ruleSourcePrefix(rule: SourceRule): string | undefined {
 
 function ruleLocationLength(rule: SourceRule): number {
   const prefix = ruleSourcePrefix(rule)
-  return prefix === undefined ? 0 : new URL(prefix).pathname.replace(/\/+$/u, '').length
+  return prefix === undefined ? 0 : trimTrailing(new URL(prefix).pathname, '/').length
 }
 
 function destinationMatchedBy(rule: SourceRule, candidate: SourceRule): boolean {
@@ -195,7 +196,7 @@ function sourceProtocol(locatorBase: string): string | undefined {
 }
 
 function joinedUrl(destination: string, remainder: string): string {
-  const left = destination.replace(/\/+$/u, '')
+  const left = trimTrailing(destination, '/')
   const right = remainder.replace(/^\/+/u, '')
   return right === '' ? left : `${left}/${right}`
 }
@@ -253,7 +254,7 @@ function literalRemainder(entry: SourceEntry, rule: SourceRule): Readonly<{
 }> {
   const parts = entry.locatorBase === undefined ? undefined : httpLocatorParts(entry.locatorBase)
   if (parts === undefined) throw new TypeError(`Entry ${JSON.stringify(entry.key)} has no HTTP locator`)
-  const selectorPath = new URL(rule.selector).pathname.replace(/\/+$/u, '')
+  const selectorPath = trimTrailing(new URL(rule.selector).pathname, '/')
   if (!parts.path.startsWith(selectorPath)) {
     throw new TypeError(`Entry ${JSON.stringify(entry.key)} does not contain source prefix ${JSON.stringify(rule.selector)}`)
   }

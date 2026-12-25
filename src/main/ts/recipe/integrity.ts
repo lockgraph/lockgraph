@@ -192,6 +192,20 @@ export function emitSriForRegistry(i: Integrity | undefined, resolvedUrl: string
   return hex !== undefined ? `sha1-${hexToBase64(hex)}` : undefined
 }
 
+const STRONGEST_FIRST = ['sha512', 'sha384', 'sha256', 'sha1']
+
+/**
+ * The integrity of a bun-text entry: one hash, the strongest there is. bun reads a
+ * single value, and an SRI list makes it write an empty integrity back.
+ */
+export function emitSriForBun(i: Integrity | undefined, resolvedUrl: string | undefined): string | undefined {
+  const hashes = i === undefined ? [] : tarballHashes(i)
+  const strongest = STRONGEST_FIRST
+    .map(algorithm => hashes.find(hash => hash.algorithm === algorithm))
+    .find(hash => hash !== undefined)
+  return emitSriForRegistry(strongest === undefined ? i : { hashes: [strongest] }, resolvedUrl)
+}
+
 /**
  * The members of a raw integrity value that parse to no hash, in source order.
  * Empty when every member is a hash lockgraph models.

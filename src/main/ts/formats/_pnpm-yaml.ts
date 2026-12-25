@@ -34,6 +34,8 @@
 // This module is not a general-purpose YAML 1.2 implementation. Supported
 // syntax is bounded by the pnpm-emitted fixture corpus.
 
+import { trimTrailing } from '../recipe/trim-trailing.ts'
+
 // === TYPES ==================================================================
 
 export interface YamlMap { [k: string]: unknown }
@@ -76,6 +78,15 @@ export function flowMap(entries: YamlMap): YamlFlowMap {
 /** Wrap a string scalar to force single-quoted emit. */
 export function quoted(value: string): YamlQuotedScalar {
   return { [QUOTED_TAG]: true, value }
+}
+
+/** The plain data of a tree built with `flowMap` and `quoted`. */
+export function withoutYamlStyle(value: unknown): unknown {
+  if (isQuotedScalar(value)) return value.value
+  if (isFlowMap(value)) return withoutYamlStyle(value.entries)
+  if (Array.isArray(value)) return value.map(withoutYamlStyle)
+  if (!isPlainObject(value)) return value
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutYamlStyle(item)]))
 }
 
 function isFlowMap(value: unknown): value is YamlFlowMap {
@@ -142,9 +153,7 @@ export function emitYaml(
         lines.push(`${emitScalarKey(key)}: []`)
       } else {
         lines.push(`${emitScalarKey(key)}:`)
-        for (const item of value) {
-          lines.push(`- ${emitScalar(item)}`)
-        }
+        for (const item of value) emitListItem(lines, item, '', 0)
       }
     } else if (typeof value === 'boolean') {
       lines.push(`${emitScalarKey(key)}: ${value}`)
@@ -397,6 +406,12 @@ function readBlockSequence(reader: YamlReader, baseIndent: number): unknown[] {
     const content = line.slice(indent)
     if (content !== '-' && !content.startsWith('- ')) break
     const itemRaw = content === '-' ? '' : content.slice(2)
+    const item = itemRaw.trimStart()
+    if (!isFlowOrQuotedStart(item) && findKeyColon(item) >= 0) {
+      reader.pos++
+      out.push(readBlockMap(reader, indent + content.length - item.length, item))
+      continue
+    }
     out.push(parseInlineValue(stripInlineComment(itemRaw).trim()))
     reader.pos++
   }
@@ -638,9 +653,7 @@ function emitBlockMapEntry(
       lines.push(`${indent}${emittedKey}: []`)
     } else {
       lines.push(`${indent}${emittedKey}:`)
-      for (const item of value) {
-        lines.push(`${indent}- ${emitScalar(item)}`)
-      }
+      for (const item of value) emitListItem(lines, item, indent, depth)
     }
   } else if (typeof value === 'boolean') {
     lines.push(`${indent}${emittedKey}: ${value}`)
@@ -651,6 +664,17 @@ function emitBlockMapEntry(
   }
 }
 
+/** A map in a list starts on the dash line and continues two spaces deeper. */
+function emitListItem(lines: string[], item: unknown, indent: string, depth: number): void {
+  if (!isPlainObject(item) || Object.keys(item).length === 0) {
+    lines.push(`${indent}- ${isPlainObject(item) ? '{}' : emitScalar(item)}`)
+    return
+  }
+  const entryLines: string[] = []
+  emitBlockMap(entryLines, item as YamlMap, depth + 1)
+  lines.push(`${indent}- ${entryLines[0]!.slice(indent.length + 2)}`, ...entryLines.slice(1))
+}
+
 /**
  * pnpm writes a multi-line string as a YAML literal block, the way its js-yaml
  * dumper does (`deprecated: |-` and the message two spaces deeper than the key).
@@ -659,13 +683,13 @@ function emitBlockMapEntry(
  * with a space, since the reader would otherwise take that space as indentation.
  */
 function blockLiteralHeader(value: string): string {
-  const trailing = /\n*$/.exec(value)![0].length
+  const trailing = value.length - trimTrailing(value, '\n').length
   const chomp = trailing === 0 ? '-' : trailing === 1 ? '' : '+'
   return `|${value.startsWith(' ') ? '2' : ''}${chomp}`
 }
 
 function blockLiteralLines(value: string, contentIndent: string): string[] {
-  const trailing = /\n*$/.exec(value)![0].length
+  const trailing = value.length - trimTrailing(value, '\n').length
   const body = trailing === 0 ? value : value.slice(0, value.length - trailing)
   const lines = body.split('\n')
   if (trailing > 1) lines.push(...Array.from({ length: trailing - 1 }, () => ''))

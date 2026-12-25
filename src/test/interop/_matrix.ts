@@ -3687,32 +3687,33 @@ const BUN_TEXT_FIXTURES_ALL = [
   'yarn-crlf',
 ] as const
 
-function renameBunDiagnostics(contract: ConversionContract, side: 'from' | 'to'): ConversionContract {
-  const marker = side === 'from' ? 'INTEROP_BUN_TEXT_TO_' : '_TO_BUN_TEXT_'
-  const replacement = side === 'from' ? 'INTEROP_BUN_TEXT_V2_TO_' : '_TO_BUN_TEXT_V2_'
+/** `contract` with one side moved to a sibling format that has the same loss profile. */
+function moveContract(contract: ConversionContract, side: 'from' | 'to', sibling: FormatId): ConversionContract {
+  const [current, next] = [fromCode(contract[side]), fromCode(sibling)]
+  const marker = side === 'from' ? `INTEROP_${current}_TO_` : `_TO_${current}_`
+  const replacement = side === 'from' ? `INTEROP_${next}_TO_` : `_TO_${next}_`
   const rename = <T extends { diagnostic?: string }>(entry: T): T =>
     (entry.diagnostic === undefined
       ? entry
       : { ...entry, diagnostic: entry.diagnostic.replace(marker, replacement) })
   return {
     ...contract,
+    [side]:      sibling,
     lost:        contract.lost.map(rename),
     added:       contract.added.map(rename),
     passthrough: contract.passthrough.map(rename),
   }
 }
 
-function bunGenerationMirror(contracts: ConversionContract[]): ConversionContract[] {
-  const mirrored: ConversionContract[] = []
-  for (const contract of contracts) {
-    if (contract.from === 'bun-text') {
-      mirrored.push(renameBunDiagnostics({ ...contract, from: 'bun-text-v2' }, 'from'))
-    }
-    if (contract.to === 'bun-text') {
-      mirrored.push(renameBunDiagnostics({ ...contract, to: 'bun-text-v2' }, 'to'))
-    }
-  }
-  return mirrored
+function mirrorContracts(
+  contracts: ConversionContract[],
+  original: FormatId,
+  sibling: FormatId,
+): ConversionContract[] {
+  return contracts.flatMap(contract => [
+    ...(contract.from === original ? [moveContract(contract, 'from', sibling)] : []),
+    ...(contract.to === original ? [moveContract(contract, 'to', sibling)] : []),
+  ])
 }
 
 // The one genuinely new cell pair: same family, different generation. Nothing is lost
@@ -3733,10 +3734,33 @@ const BUN_GENERATION_PAIRS: ConversionContract[] = ([
   fixtureSubset: [...BUN_TEXT_FIXTURES_ALL],
 }))
 
-export const CONTRACTS: ConversionContract[] = [
+const BUN_CONTRACTS: ConversionContract[] = [
   ...RAW_CONTRACTS,
-  ...bunGenerationMirror(RAW_CONTRACTS),
+  ...mirrorContracts(RAW_CONTRACTS, 'bun-text', 'bun-text-v2'),
   ...BUN_GENERATION_PAIRS,
+]
+
+// === pnpm v13 ================================================================
+//
+// `pnpm-v13` holds the lock of `pnpm-v9` in another document: the same graph and the
+// same recorded state, so its losses against every other format are those of pnpm-v9.
+// pnpm 12.30.1 converts between the two itself and `pnpm-v13-native-oracle.test.ts`
+// compares our conversion with its output.
+const PNPM_V13_FIXTURES: ReadonlySet<string> = new Set(PNPM_SHARED_FIXTURES)
+
+const PNPM_V13_PAIRS: ConversionContract[] = [
+  { ...buildPnpmIntraPair('pnpm-v9', 'pnpm-v13'), fixtureSubset: [...PNPM_V6_V9_FIXTURES] },
+  { ...buildPnpmIntraPair('pnpm-v13', 'pnpm-v9'), fixtureSubset: [...PNPM_SHARED_FIXTURES] },
+]
+
+export const CONTRACTS: ConversionContract[] = [
+  ...BUN_CONTRACTS,
+  ...mirrorContracts(BUN_CONTRACTS, 'pnpm-v9', 'pnpm-v13').map(contract =>
+    contract.from === 'pnpm-v13'
+      // pnpm 12 writes no lock for the scenarios that use yarn's own patch protocol.
+      ? { ...contract, fixtureSubset: contract.fixtureSubset?.filter(name => PNPM_V13_FIXTURES.has(name)) }
+      : contract),
+  ...PNPM_V13_PAIRS,
 ]
   .map(withNativeRootPlaceholders)
   .map(withNativeBerryWorkspaceBoundary)

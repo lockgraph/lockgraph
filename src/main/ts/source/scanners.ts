@@ -1,4 +1,5 @@
 import type { FormatId } from '../api/format-contract.ts'
+import { trimTrailing } from '../recipe/trim-trailing.ts'
 
 export interface SourceSpan {
   readonly start: number
@@ -224,7 +225,7 @@ function canonicalHttpBase(value: string): string | undefined {
     || (url.protocol === 'http:' && url.port === '80')) {
     url.port = ''
   }
-  const path = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/u, '')
+  const path = url.pathname === '/' ? '' : trimTrailing(url.pathname, '/')
   return `${url.protocol}//${url.host}${path}`
 }
 
@@ -612,7 +613,7 @@ function scalarSpan(raw: string, absoluteStart: number): Readonly<{
       }),
     })
   }
-  const comment = /\s+#/u.exec(body)
+  const comment = /\s#/u.exec(body)
   if (comment?.index !== undefined) body = body.slice(0, comment.index).trimEnd()
   else body = body.trimEnd()
   const split = splitLocator(body)

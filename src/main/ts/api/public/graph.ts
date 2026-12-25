@@ -96,6 +96,8 @@ export interface TarballPayload {
   readonly libc?: readonly string[]
   readonly hasInstallScript?: boolean
   readonly bundledDependencies?: readonly string[]
+  /** The `workspaces` list a published package's own manifest declares. */
+  readonly workspaces?: readonly string[]
   readonly peerDependencies?: Readonly<Record<string, string>>
   readonly peerDependenciesMeta?: Readonly<
     Record<string, Readonly<{ optional?: boolean }>>
@@ -320,6 +322,7 @@ function publicPayload(value: InternalTarballPayload): TarballPayload {
     os,
     libc,
     bundledDependencies,
+    workspaces,
     peerDependencies,
     peerDependenciesMeta,
     ...payload
@@ -338,6 +341,7 @@ function publicPayload(value: InternalTarballPayload): TarballPayload {
     ...(bundledDependencies === undefined
       ? {}
       : { bundledDependencies: Object.freeze([...bundledDependencies]) }),
+    ...(workspaces === undefined ? {} : { workspaces: Object.freeze([...workspaces]) }),
     ...(peerDependencies === undefined
       ? {}
       : { peerDependencies: Object.freeze({ ...peerDependencies }) }),
@@ -364,6 +368,7 @@ function internalPayload(value: TarballPayload): InternalTarballPayload {
     os,
     libc,
     bundledDependencies,
+    workspaces,
     peerDependencies,
     peerDependenciesMeta,
     ...payload
@@ -380,6 +385,7 @@ function internalPayload(value: TarballPayload): InternalTarballPayload {
     ...(bundledDependencies === undefined
       ? {}
       : { bundledDependencies: [...bundledDependencies] }),
+    ...(workspaces === undefined ? {} : { workspaces: [...workspaces] }),
     ...(peerDependencies === undefined
       ? {}
       : { peerDependencies: { ...peerDependencies } }),

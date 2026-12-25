@@ -22,7 +22,7 @@ const corpora: FixtureCorpus[] = [
   },
   {
     directory: 'lockfiles',
-    expected: 122,   // +7: bun-text-v2.lock per scenario, bun 1.4.0 producer output
+    expected: 131,   // +9: pnpm-v13.lock per scenario and the pnpm-features pair, pnpm 12.30.1 producer output
     include: path => path.endsWith('.lock'),
     contract: 'generated adapter matrix',
   },
@@ -115,7 +115,7 @@ describe('same-format fidelity contract — every fixture lockfile', () => {
     120_000,
   )
 
-  it('keeps the explicit fixture census at 187 lockfiles', () => {
-    expect(corpora.reduce((total, corpus) => total + corpus.expected, 0)).toBe(187)
+  it('keeps the explicit fixture census at 196 lockfiles', () => {
+    expect(corpora.reduce((total, corpus) => total + corpus.expected, 0)).toBe(196)
   })
 })

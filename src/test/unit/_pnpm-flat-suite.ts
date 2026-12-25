@@ -17,7 +17,8 @@ const sriOf = (s: string): string => 'sha512-' + createHash('sha512').update(s).
 const MODIFIED_SRI = sriOf('modified-ms-integrity')
 const BUMPED_SRI = sriOf('bumped-ms-integrity')
 import {
-  FIXTURES,
+  fixturesOf,
+  textOf,
   expectEmptyGraphDiff,
   fixture,
   graphSnapshot,
@@ -99,7 +100,7 @@ export function describeDiscriminantAndIsolation(spec: PnpmFamilySpec): void {
 export function describeParseFixturesCommon(spec: PnpmFamilySpec): void {
   const { label } = spec
   describe(`${label} — parse fixtures (shared)`, () => {
-    it.each(FIXTURES)('parses %s fixture', (fixtureName) => {
+    it.each(fixturesOf(spec))('parses %s fixture', (fixtureName) => {
       const graph = parseFixtureGraph(spec, fixtureName)
       expect(Array.from(graph.nodes())).not.toHaveLength(0)
     })
@@ -167,7 +168,7 @@ export function describeParseFixturesCommon(spec: PnpmFamilySpec): void {
       expect(wsDeps.length).toBeGreaterThan(0)
     })
 
-    it('parses overrides sidecar + canonical patch hash ()', () => {
+    it.runIf(fixturesOf(spec).includes('patch-yarn'))('parses overrides sidecar + canonical patch hash ()', () => {
       const graph = parseFixtureGraph(spec, 'patch-yarn')
       const lodash = graph.getNode('lodash@4.17.21')
       expect(lodash).toBeDefined()
@@ -183,7 +184,7 @@ export function describeParseFixturesCommon(spec: PnpmFamilySpec): void {
 export function describeStringifyCommon(spec: PnpmFamilySpec): void {
   const { label, lockfileVersion } = spec
   describe(`${label} — stringify (§A.4 Graph-level roundtrip, shared)`, () => {
-    it.each(FIXTURES.filter(n => n !== 'yarn-crlf'))('roundtrips %s at Graph level', (fixtureName) => {
+    it.each(fixturesOf(spec).filter(n => n !== 'yarn-crlf'))('roundtrips %s at Graph level', (fixtureName) => {
       const original = parseFixtureGraph(spec, fixtureName)
       const emitted = spec.adapter.stringify(original)
       // Re-parse with the same workspaceRoot so patch-yarn lands on the
@@ -196,30 +197,29 @@ export function describeStringifyCommon(spec: PnpmFamilySpec): void {
       expect(Array.from(reparsed.tarballs())).toEqual(Array.from(original.tarballs()))
     })
 
-    it(`emits well-formed YAML with lockfileVersion: '${lockfileVersion}'`, () => {
+    it(`leads with lockfileVersion ${lockfileVersion}`, () => {
       const graph = parseFixtureGraph(spec, 'simple')
       const text = spec.adapter.stringify(graph)
-      expect(text).toMatch(new RegExp(`^lockfileVersion: '${lockfileVersion.replace(/\./g, '\\.')}'`))
+      expect(text.startsWith(textOf(spec).header)).toBe(true)
     })
 
-    it('emits canonical 2-space indent + trailing newline', () => {
+    it('emits canonical indent + trailing newline', () => {
       const graph = parseFixtureGraph(spec, 'simple')
       const text = spec.adapter.stringify(graph)
       expect(text.endsWith('\n')).toBe(true)
-      expect(text).toContain('\n  autoInstallPeers:')
+      expect(text).toContain(textOf(spec).setting)
     })
 
     it('emits scoped names as quoted packages keys', () => {
       const graph = parseFixtureGraph(spec, 'deps-with-scopes')
       const text = spec.adapter.stringify(graph)
-      expect(text).toMatch(/'@sindresorhus\/is/)
-      expect(text).toMatch(/'@types\/node/)
+      for (const key of textOf(spec).scopedKeys) expect(text).toContain(key)
     })
 
-    it('emits resolution as flow-style inline {integrity: ...}', () => {
+    it('emits integrity where the format keeps it', () => {
       const graph = parseFixtureGraph(spec, 'simple')
       const text = spec.adapter.stringify(graph)
-      expect(text).toMatch(/resolution: \{integrity: sha512-/)
+      expect(text).toContain(textOf(spec).resolution)
     })
 
     it('roundtrips yarn-crlf at Graph level when CRLF is requested', () => {
@@ -236,7 +236,7 @@ export function describeStringifyCommon(spec: PnpmFamilySpec): void {
     it('emits settings block always (autoInstallPeers / excludeLinksFromLockfile)', () => {
       const graph = parseFixtureGraph(spec, 'simple')
       const text = spec.adapter.stringify(graph)
-      expect(text).toMatch(/settings:\n  autoInstallPeers: (true|false)\n  excludeLinksFromLockfile: (true|false)/)
+      expect(text).toMatch(textOf(spec).settings)
     })
 
     it('roundtrips  canonical NodeId form for peer-virt instances', () => {
@@ -356,8 +356,7 @@ export function describeModifyCommon(spec: PnpmFamilySpec): void {
       // pnpm v6/v9 SUPPORT patches via overrides; no drop diagnostic should fire.
       expect(diagnostics.filter(d => d.code === `${diagPrefix}_PATCH_DROPPED`)).toHaveLength(0)
       expect(diagnostics.filter(d => d.code === 'RECIPE_FEATURE_DROPPED' && d.subject === 'ms@2.1.3')).toHaveLength(0)
-      expect(lockfile).toContain('overrides:')
-      expect(lockfile).toContain('patch:')
+      for (const spelling of textOf(spec).patch) expect(lockfile).toContain(spelling)
     })
 
     it('emits each lossy diagnostic at most once per affected node', () => {
@@ -422,7 +421,7 @@ export function describeOptimizeCommon(spec: PnpmFamilySpec): void {
   const { label } = spec
   describe(`${label} — optimize (§D prune unreachable)`, () => {
     it('preserves reachable graph as no-op on each fixture', () => {
-      for (const name of FIXTURES) {
+      for (const name of fixturesOf(spec)) {
         const graph = parseFixtureGraph(spec, name)
         const result = spec.adapter.optimize(graph)
         expectEmptyGraphDiff(graph.diff(result.graph))

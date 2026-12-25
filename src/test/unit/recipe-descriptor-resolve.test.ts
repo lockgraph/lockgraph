@@ -18,6 +18,13 @@ import type { OverrideConstraint } from '../../main/ts/graph.ts'
 const tarball = (id: string, version: string): SemverCandidate => ({ id, version, sourceType: 'tarball' })
 
 describe('semverResolve — Rung 3 source-gated max-satisfying semver', () => {
+  it('parses an unmatched range once, not once per candidate', () => {
+    const candidates = Array.from({ length: 1000 }, (_, i) => tarball(`a@1.0.${i}`, `1.0.${i}`))
+    const start = performance.now()
+    for (let i = 0; i < 1000; i++) expect(semverResolve(`tag${i} x`, candidates)).toEqual({ kind: 'none' })
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
   it('binds the max-satisfying tarball version among several', () => {
     const candidates = [tarball('csstype@2.6.21', '2.6.21'), tarball('csstype@3.0.9', '3.0.9'), tarball('csstype@3.1.3', '3.1.3')]
     // ^3.0.2 → {3.0.9, 3.1.3} satisfy → MAX = 3.1.3

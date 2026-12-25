@@ -277,6 +277,12 @@ and a `MODIFY_RANGE_PENDING` warning names the pair. Strict `stringify` refuses 
 later `'replaceVersion'` or `complete` rebinds that declaration, since the lock would otherwise map
 a range to a version outside it.
 
+`'replaceVersion'` moves installed copies only. A workspace member that matches the selector
+keeps its version. When it moves a copy onto the `name@version` of a workspace member, the
+member takes a `+src=` id and the copy gets the bare one. When the last such copy leaves, the
+member takes the bare id back. This is the rule bun-text parse applies
+([bun-text Quirks](../spec/formats/bun-text.md#quirks)).
+
 **Returns** `ModifyResult`
 
 | Field | Type | Description |

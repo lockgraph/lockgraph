@@ -98,20 +98,7 @@ const npm3 = capabilities({
   peerRepresentation: 'declared',
   overridesConfigLocation: 'manifest',
   overridesGrammar: 'npm-nested',
-  metadataFields: metadata(
-    'engines',
-    'funding',
-    'license',
-    'bin',
-    'deprecated',
-    'cpu',
-    'os',
-    'libc',
-    'hasInstallScript',
-    'bundledDependencies',
-    'peerDependencies',
-    'peerDependenciesMeta',
-  ),
+  metadataFields: metadata(...PACKAGE_METADATA_FIELDS),
 })
 
 const npm4 = capabilities({
@@ -217,7 +204,22 @@ const bunText = capabilities({
   overridesConfigLocation: 'manifest',
   comparesOverridesInFrozen: true,
   overridesGrammar: 'bun-flat',
-  metadataFields: metadata('bin', 'cpu', 'os', 'peerDependencies'),
+  metadataFields: metadata('bin', 'cpu', 'os', 'bundledDependencies', 'peerDependencies', 'peerDependenciesMeta'),
+})
+
+// bun 1.4 also writes `libc` and `hasInstallScript`; bun 1.3 drops both.
+const bunTextV2 = capabilities({
+  ...bunText,
+  metadataFields: metadata(
+    'bin',
+    'cpu',
+    'os',
+    'libc',
+    'hasInstallScript',
+    'bundledDependencies',
+    'peerDependencies',
+    'peerDependenciesMeta',
+  ),
 })
 
 const deno = capabilities({
@@ -286,6 +288,8 @@ const FORMAT_WRITERS: Partial<Record<FormatId, (v: ManagerVersion) => boolean>> 
   'pnpm-v5': v => v.major >= 3 && v.major <= 7,
   'pnpm-v6': v => v.major === 8,
   'pnpm-v9': v => v.major >= 9,
+  // pnpm 12.19 writes it on request (`lockfile.format: v13`), pnpm 13 by default.
+  'pnpm-v13': v => v.major > 12 || (v.major === 12 && (v.minor ?? -1) >= 19),
   'bun-text': v => v.major > 1 || (v.major === 1 && (v.minor ?? -1) >= 2),
   // bun writes generation 2 from 1.4; below that it writes 1 and REFUSES a 2.
   'bun-text-v2': v => v.major > 1 || (v.major === 1 && (v.minor ?? -1) >= 4),
@@ -397,8 +401,10 @@ function resolvedCapabilities(
     case 'pnpm-v5': return pnpmV5(version)
     case 'pnpm-v6': return { capabilities: pnpmV6, ambiguous: [] }
     case 'pnpm-v9': return pnpmV9(version)
-    case 'bun-text':
-    case 'bun-text-v2': return { capabilities: bunText, ambiguous: [] }
+    // Every pnpm that writes v13 has the features a v9 target must ask about.
+    case 'pnpm-v13': return pnpmV9(version ?? { major: 12 })
+    case 'bun-text': return { capabilities: bunText, ambiguous: [] }
+    case 'bun-text-v2': return { capabilities: bunTextV2, ambiguous: [] }
     case 'deno-v2':
     case 'deno-v3':
     case 'deno-v4':

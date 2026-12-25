@@ -3,7 +3,8 @@
 // reparse check is more lenient than these: 0.9.2 wrote `7zip-bin` bare in yarn 1
 // locks, which lockgraph read back fine and yarn refused with `Unknown token`. A
 // format whose PM has no extractable reader maps to `undefined`: bun parses
-// `bun.lock` natively, and the lockgraph format has no PM reader.
+// `bun.lock` and pnpm 12 its v13 lock natively, and the lockgraph format has no PM
+// reader. `pnpm-v13-native-oracle.test.ts` runs pnpm 12 itself on v13 locks.
 const yarnClassic = require('./yarn-classic.cjs')
 const yarnBerry = require('./yarn-berry.cjs')
 const pnpm = require('./pnpm.cjs')

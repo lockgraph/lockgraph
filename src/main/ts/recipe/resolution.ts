@@ -21,6 +21,7 @@
 // emit helper lives in `recipe/diagnostics.ts`.
 
 import { createHash } from 'node:crypto'
+import { trimTrailing } from './trim-trailing.ts'
 
 // === Canonical type =========================================================
 
@@ -232,7 +233,7 @@ function registryUrlOf(name: string, version: string, registry: string): string 
 
 /** Derive the conventional npm registry tarball URL from declared routing. */
 export function registryTarballUrl(name: string, version: string, registry: string): string {
-  return registryUrlOf(name, version, registry.replace(/\/+$/, ''))
+  return registryUrlOf(name, version, trimTrailing(registry, '/'))
 }
 
 function parseUrlOrFallback(raw: string): ResolutionCanonical {
@@ -554,6 +555,17 @@ function canonicalSourceStringOf(resolution: ResolutionCanonical): string | unde
   }
 }
 
+/**
+ * The `+src=` discriminator of a workspace member that shares its
+ * `<name>@<version>` with a package installed from elsewhere (a registry copy
+ * of the same name and version). Only the workspace takes it, so the other
+ * copy keeps its bare NodeId. The value depends on the workspace path alone,
+ * so the same lock always gives the same NodeId.
+ */
+export function workspaceSourceDiscriminator(workspacePath: string): string {
+  return sha256Prefix16(`workspace\0${workspacePath}`)
+}
+
 function sha256Prefix16(input: string): string {
   return createHash('sha256').update(input, 'utf8').digest('hex').slice(0, 16)
 }
@@ -682,7 +694,8 @@ export function stringifyForPnpm(can: ResolutionCanonical): PnpmStringifyOutput 
       }
       return { tarball: `${can.url}#${can.sha}` }
     case 'directory':
-      return { directory: can.path }
+      // The model knows a `file:` path, not what is there; pnpm tells a tarball by its name.
+      return /\.(?:tgz|tar\.gz|tar)$/i.test(can.path) ? { tarball: `file:${can.path}` } : { directory: can.path }
     case 'unknown':
       return { extra: { tarball: can.raw } }
   }

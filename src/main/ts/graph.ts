@@ -99,6 +99,9 @@ export interface TarballPayload {
   // like `funding`/`deprecated`; non-npm emitters ignore it.
   hasInstallScript?:    boolean
   bundledDependencies?: string[]
+  // A published package's own `workspaces` list (`emmet`). npm 10+ copies it into the
+  // lock entry. It names directories of the package's repository, not of this project.
+  workspaces?:          string[]
   // Declared peer requirements from the package manifest. Carried
   // on the payload so a COMPLETION-added yarn-berry node can re-emit its
   // `peerDependencies:` / `peerDependenciesMeta:` blocks: completion cannot wire a
@@ -136,6 +139,7 @@ export type PackageMetadataField =
   | 'libc'
   | 'hasInstallScript'
   | 'bundledDependencies'
+  | 'workspaces'
   | 'peerDependencies'
   | 'peerDependenciesMeta'
 
@@ -247,7 +251,7 @@ export interface Manifest {
   devDependencies?:      Record<string, string>
   optionalDependencies?: Record<string, string>
   peerDependencies?:     Record<string, string>
-  workspaces?:           string[]
+  workspaces?:           readonly string[]
   /** Canonical override declarations (load-bearing). */
   overrides?: OverrideConstraint[]
   /** Verbatim PM-native override blocks — attribution, kept for

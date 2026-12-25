@@ -57,6 +57,7 @@ import {
 } from '../helpers/lockfile-test-utils.ts'
 import { mkIntegrity, sri } from '../_integrity-fixtures.ts'
 import { canonicalDigest } from '../../main/ts/recipe/integrity.ts'
+import { workspaceSourceDiscriminator } from '../../main/ts/recipe/resolution.ts'
 
 // === Fixture matrix =========================================================
 
@@ -516,6 +517,9 @@ describe('bun-text — modify (§B Mutator surface)', () => {
         patch,
       })
       m.setTarball({ name: 'typescript', version: '5.4.5', patch }, { integrity: sri(sriOf('typescript-patched')) })
+      const [rootId] = original.roots()
+      m.addEdge(rootId!, 'typescript@5.4.5', 'dep', { range: '^5.4.5' })
+      m.addEdge(rootId!, patchedId, 'dev', { range: '^5.4.5' })
     })
 
     const { lockfile, diagnostics } = stringifyWithDiagnostics({ stringify }, result.graph)
@@ -784,6 +788,7 @@ describe('bun-text — top-level fidelity blocks (overrides / trusted / patched)
 // so integrity survives parse instead of being dropped as invalid-length.
 const MS_SRI =
   'sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=='
+const BACKEND_SRI = sriOf('registry-backend-0.0.0')
 
 const lockJson = (extra: Record<string, unknown>): string =>
   JSON.stringify({
@@ -929,16 +934,19 @@ describe('parse', () => {
   })
 
   it('wraps a duplicate-edge seal failure as a PARSE_FAILED LockfileError', () => {
-    // The root's dep `lodash` is declared BOTH in `workspaces[''].dependencies`
-    // AND in a regular `root@0.0.0` packages entry's inner block. Both passes
-    // emit `root@0.0.0 -dep-> lodash@4.17.21`, so seal() throws a duplicate-edge
+    // Two members at different paths share one name and version, so they share
+    // the NodeId `twin@1.0.0`. Each member's manifest emits
+    // `twin@1.0.0 -dep-> lodash@4.17.21`, so seal() throws a duplicate-edge
     // GraphError, which parse() rewraps.
     const input = JSON.stringify({
       lockfileVersion: 1,
-      workspaces: { '': { name: 'root', version: '0.0.0', dependencies: { lodash: '4.17.21' } } },
+      workspaces: {
+        '': { name: 'root' },
+        'a/twin': { name: 'twin', version: '1.0.0', dependencies: { lodash: '4.17.21' } },
+        'b/twin': { name: 'twin', version: '1.0.0', dependencies: { lodash: '4.17.21' } },
+      },
       packages: {
         lodash: ['lodash@4.17.21', '', {}, ''],
-        root: ['root@0.0.0', '', { dependencies: { lodash: '4.17.21' } }, ''],
       },
     })
     let err: unknown
@@ -989,9 +997,177 @@ describe('parse', () => {
       .find((d) => d.code === 'BUN_TEXT_UNRESOLVED_DEP')
     expect(unresolved?.message).toContain('https://x/*y')
   })
+
+  it('resolves a dependency under the nearest ancestor key before the top level', () => {
+    // `a/b` is node_modules/a/node_modules/b; its `c` is found at `a/c` first.
+    const graph = parse(lockJson({
+      workspaces: { '': { name: 'root', version: '0.0.0', dependencies: { a: '1.0.0', c: '2.0.0' } } },
+      packages: {
+        a: ['a@1.0.0', '', { dependencies: { b: '1.0.0', c: '1.0.0' } }, ''],
+        'a/b': ['b@1.0.0', '', { dependencies: { c: '^1.0.0' } }, ''],
+        'a/c': ['c@1.0.0', '', {}, ''],
+        c: ['c@2.0.0', '', {}, ''],
+      },
+    }))
+    expect(graph.out('b@1.0.0').map(edge => edge.dst)).toEqual(['c@1.0.0'])
+  })
+
+  it('gives every copy of a package the edges its own place in the tree resolves', () => {
+    // Two copies of x@1.0.0: the one under `a` finds `a/y`, the one under `b`
+    // finds the top-level `y`.
+    const graph = parse(lockJson({
+      workspaces: { '': { name: 'root', version: '0.0.0', dependencies: { a: '1.0.0', b: '1.0.0', y: '2.0.0' } } },
+      packages: {
+        a: ['a@1.0.0', '', { dependencies: { x: '1.0.0', y: '1.0.0' } }, ''],
+        'a/x': ['x@1.0.0', '', { dependencies: { y: '*' } }, ''],
+        'a/y': ['y@1.0.0', '', {}, ''],
+        b: ['b@1.0.0', '', { dependencies: { x: '1.0.0' } }, ''],
+        'b/x': ['x@1.0.0', '', { dependencies: { y: '*' } }, ''],
+        y: ['y@2.0.0', '', {}, ''],
+      },
+    }))
+    expect(graph.out('x@1.0.0').map(edge => edge.dst).sort()).toEqual(['y@1.0.0', 'y@2.0.0'])
+  })
+
+  it("resolves a workspace's dependency to the copy nested under its own key", () => {
+    const graph = parse(lockJson({
+      workspaces: {
+        '': { name: 'root', version: '0.0.0', dependencies: { lodash: '2.0.0' } },
+        'packages/ws': { name: 'ws', version: '1.0.0', dependencies: { lodash: '1.0.0' } },
+      },
+      packages: {
+        ws: ['ws@workspace:packages/ws'],
+        'ws/lodash': ['lodash@1.0.0', '', {}, ''],
+        lodash: ['lodash@2.0.0', '', {}, ''],
+      },
+    }))
+    expect(graph.out('ws@1.0.0').map(edge => edge.dst)).toEqual(['lodash@1.0.0'])
+    expect(graph.out('root@0.0.0').map(edge => edge.dst)).toEqual(['lodash@2.0.0'])
+  })
+
+  it('reads the dependencies of a file: or github: entry from its second slot', () => {
+    // These tuples have no registry slot: `[id, inner]` and `[id, inner, commit]`.
+    const graph = parse(lockJson({
+      workspaces: { '': { name: 'root', version: '0.0.0', dependencies: { local: 'file:../local', gh: 'github:o/gh' } } },
+      packages: {
+        local: ['local@file:../local', { dependencies: { ms: '^2.1.0' }, devDependencies: { debug: '^4.0.0' } }],
+        gh: ['gh@github:o/gh#abc1234', { dependencies: { ms: '^2.1.0' } }, 'o-gh-abc1234'],
+        ms: ['ms@2.1.3', '', {}, MS_SRI],
+        debug: ['debug@4.3.4', '', { dependencies: { ms: '2.1.2' } }, ''],
+        'debug/ms': ['ms@2.1.2', '', {}, ''],
+      },
+    }))
+    const edgesOf = (id: string) => graph.out(id).map(edge => `${edge.kind} ${edge.dst}`).sort()
+    expect(edgesOf('local@file:../local')).toEqual(['dep ms@2.1.3', 'dev debug@4.3.4'])
+    expect(edgesOf('gh@github:o/gh#abc1234')).toEqual(['dep ms@2.1.3'])
+    expect(edgesOf('debug@4.3.4')).toEqual(['dep ms@2.1.2'])
+  })
+
+  it('resolves a plain range that finds a workspace key to the workspace', () => {
+    // bun links each workspace at its key, so find-up from `x` and from `app`
+    // lands on the `ui` workspace even though neither asks for `workspace:`.
+    const graph = parse(lockJson({
+      workspaces: {
+        '': { name: 'root', version: '0.0.0', dependencies: { x: '1.0.0' } },
+        'packages/app': { name: 'app', version: '1.0.0', dependencies: { ui: '*' } },
+        'packages/ui': { name: 'ui', version: '0.1.0' },
+      },
+      packages: {
+        app: ['app@workspace:packages/app'],
+        ui: ['ui@workspace:packages/ui'],
+        x: ['x@1.0.0', '', { dependencies: { ui: '^0.1.0' } }, ''],
+      },
+    }))
+    expect(graph.out('x@1.0.0').map(edge => edge.dst)).toEqual(['ui@0.1.0'])
+    expect(graph.out('app@1.0.0').map(edge => edge.dst)).toEqual(['ui@0.1.0'])
+  })
+
+  it('gives a workspace a +src= id when an installed copy shares its name and version', () => {
+    // `backend` has no version, so the member is `backend@0.0.0`, and
+    // `frontend` installs a registry package `backend@0.0.0` of its own.
+    const input = lockJson({
+      workspaces: {
+        '': { name: 'root', version: '0.0.0' },
+        'apps/backend': { name: 'backend', dependencies: { ms: '^2.1.0' } },
+        'apps/frontend': { name: 'frontend', version: '0.1.0', dependencies: { backend: '^0.0.0' } },
+      },
+      packages: {
+        backend: ['backend@workspace:apps/backend'],
+        frontend: ['frontend@workspace:apps/frontend'],
+        'frontend/backend': ['backend@0.0.0', '', {}, BACKEND_SRI],
+        ms: ['ms@2.1.3', '', {}, MS_SRI],
+      },
+    })
+    const graph = parse(input)
+    const workspaceId = `backend@0.0.0+src=${workspaceSourceDiscriminator('apps/backend')}`
+    expect(graph.getNode(workspaceId)?.workspacePath).toBe('apps/backend')
+    expect(graph.getNode('backend@0.0.0')?.workspacePath).toBeUndefined()
+    expect(graph.tarballOf('backend@0.0.0')?.integrity).toEqual(sri(BACKEND_SRI))
+    expect(graph.out('frontend@0.1.0').map(edge => edge.dst)).toEqual(['backend@0.0.0'])
+    expect(graph.out(workspaceId).map(edge => edge.dst)).toEqual(['ms@2.1.3'])
+    expect(Array.from(parse(input).nodes(), node => node.id))
+      .toEqual(Array.from(graph.nodes(), node => node.id))
+  })
+
+  it('keeps a workspace id bare when no installed copy shares its name and version', () => {
+    const graph = parse(lockJson({
+      workspaces: {
+        '': { name: 'root', version: '0.0.0' },
+        'apps/backend': { name: 'backend' },
+        'apps/frontend': { name: 'frontend', version: '0.1.0', dependencies: { backend: 'workspace:*' } },
+      },
+      packages: {
+        backend: ['backend@workspace:apps/backend'],
+        frontend: ['frontend@workspace:apps/frontend'],
+      },
+    }))
+    expect(graph.getNode('backend@0.0.0')?.workspacePath).toBe('apps/backend')
+    expect(graph.getNode('backend@0.0.0')?.source).toBeUndefined()
+    expect(graph.out('frontend@0.1.0').map(edge => edge.dst)).toEqual(['backend@0.0.0'])
+  })
+
+  it('reads the integrity in slot 2 of a tuple with no registry slot', () => {
+    // bun 1.3 and 1.4 refuse `[id, inner, integrity]`, but the checksum is in
+    // the lock. A git tuple's slot 2 is a commit and stays one.
+    const graph = parse(lockJson({
+      workspaces: { '': { name: 'root', version: '0.0.0', dependencies: { ms: '2.1.3', gh: 'github:o/gh' } } },
+      packages: {
+        ms: ['ms@2.1.3', {}, MS_SRI],
+        gh: ['gh@github:o/gh#abc1234', {}, 'o-gh-abc1234'],
+      },
+    }))
+    expect(graph.tarballOf('ms@2.1.3')?.integrity).toEqual(sri(MS_SRI))
+    expect(graph.tarballOf('gh@github:o/gh#abc1234')?.integrity).toBeUndefined()
+  })
 })
 
 describe('stringify', () => {
+  it('writes a package\'s os and cpu lists spaced with a trailing comma, as bun does', () => {
+    // bun 1.3.14 and 1.4.5 rewrite a compact `"os": ["linux", "win32"]` to this
+    // form on a write-enabled install; `optionalPeers` stays compact.
+    const tuple = '["native@1.0.0", "", { "optionalPeers": ["a", "b"], "os": [ "linux", "win32", ], "cpu": [ "x64", "arm64", ] }, ""]'
+    const source = [
+      `{`,
+      `  "lockfileVersion": 1,`,
+      `  "workspaces": {`,
+      `    "": {`,
+      `      "name": "app",`,
+      `      "dependencies": {`,
+      `        "native": "1.0.0",`,
+      `      },`,
+      `    },`,
+      `  },`,
+      `  "packages": {`,
+      `    "native": ${tuple},`,
+      `  }`,
+      `}`,
+      ``,
+    ].join('\n')
+    const emitted = stringify(parse(source))
+    expect(emitted).toContain(`"native": ${tuple},`)
+    expect(stringify(parse(emitted))).toBe(emitted)
+  })
+
   it('preserves a nested-object override and emits it as a nested block', () => {
     const input = JSON.stringify({
       lockfileVersion: 1,
@@ -1193,6 +1369,32 @@ describe('enrich', () => {
       },
     })
     expect(result.graph.getNode('mypkg@2.0.0')?.workspacePath).toBe('packages/mypkg')
+  })
+
+  it('leaves an installed copy that shares a member\'s name and version installed', () => {
+    const graph = parse(JSON.stringify({
+      lockfileVersion: 1,
+      workspaces: {
+        '': { name: 'root', version: '0.0.0' },
+        'apps/backend': { name: 'backend' },
+        'apps/frontend': { name: 'frontend', version: '0.1.0', dependencies: { backend: '^0.0.0' } },
+      },
+      packages: {
+        backend: ['backend@workspace:apps/backend'],
+        frontend: ['frontend@workspace:apps/frontend'],
+        'frontend/backend': ['backend@0.0.0', '', {}, ''],
+      },
+    }))
+    const result = enrich(graph, {
+      manifests: {
+        '': { name: 'root' },
+        'apps/backend': { name: 'backend' },
+        'apps/frontend': { name: 'frontend', version: '0.1.0' },
+      },
+    })
+    expect(result.graph.getNode('backend@0.0.0')?.workspacePath).toBeUndefined()
+    expect(Array.from(result.graph.nodes()).filter(node => node.workspacePath === 'apps/backend'))
+      .toHaveLength(1)
   })
 
   it('adds a brand-new workspace member node absent from the graph', () => {

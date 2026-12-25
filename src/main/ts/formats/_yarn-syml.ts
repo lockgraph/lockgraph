@@ -73,7 +73,7 @@ function stripComment(line: string): string {
     if (c === '"') inQuote = !inQuote
     else if (c === '#' && !inQuote) { cutAt = i; break }
   }
-  return line.slice(0, cutAt).replace(/\s+$/, '')
+  return line.slice(0, cutAt).trimEnd()
 }
 
 // Leading-space count (even-multiple-of-2 enforced by callers).
@@ -86,7 +86,7 @@ function leadingSpaces(s: string): number {
 // Parse the key half of an explicit `? <key>` line (the text after `? `).
 // yarn only emits this form for long (quoted) keys, but accept bare too.
 function parseExplicitKey(keyPart: string): string {
-  const trimmed = keyPart.replace(/\s+$/, '')
+  const trimmed = keyPart.trimEnd()
   if (trimmed[0] === '"') {
     const end = findClosingQuote(trimmed, 0)
     return unquote(trimmed.slice(0, end + 1))
@@ -118,7 +118,7 @@ function tokenizeLine(line: string, lineNum: number): Token | null {
     if (colonIdx < 0) {
       throw new SymlParseError(`expected ':' after key`, lineNum)
     }
-    key = stripped.slice(pos, colonIdx).replace(/\s+$/, '')
+    key = stripped.slice(pos, colonIdx).trimEnd()
     pos = colonIdx
   }
 

@@ -120,9 +120,13 @@ export function semverResolve(range: string, candidates: readonly SemverCandidat
   // even on a non-satisfying locked version (the pin yarn already chose).
   if (eligible.length === 1) return { kind: 'bound', id: eligible[0]!.id }
 
-  const satisfying = eligible.filter(
-    c => semver.valid(c.version) !== null && semver.satisfies(c.version, semverRange),
-  )
+  // Parsed once: `semver.satisfies` would parse the range again for every candidate.
+  const parsedRange = parseRange(semverRange)
+  if (parsedRange === undefined) return { kind: 'none' }
+  const satisfying = eligible.filter(c => {
+    const version = parsedVersionOf(c)
+    return version !== null && parsedRange.test(version)
+  })
   if (satisfying.length === 0) return { kind: 'none' }
   if (satisfying.length === 1) return { kind: 'bound', id: satisfying[0]!.id }
 
@@ -212,6 +216,25 @@ export function catalogResolve(range: string, candidates: readonly SemverCandida
   if (eligible.length === 0) return { kind: 'none' }
   if (eligible.length === 1) return { kind: 'bound', id: eligible[0]!.id }
   return { kind: 'ambiguous', candidateIds: eligible.map(c => c.id).sort(cmpStr) }
+}
+
+function parseRange(range: string): semver.Range | undefined {
+  try {
+    return new semver.Range(range)
+  } catch {
+    return undefined
+  }
+}
+
+const parsedVersions = new WeakMap<SemverCandidate, semver.SemVer | null>()
+
+function parsedVersionOf(candidate: SemverCandidate): semver.SemVer | null {
+  let version = parsedVersions.get(candidate)
+  if (version === undefined) {
+    version = semver.parse(candidate.version)
+    parsedVersions.set(candidate, version)
+  }
+  return version
 }
 
 function isRegistryCandidate(candidate: SemverCandidate): boolean {

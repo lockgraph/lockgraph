@@ -22,6 +22,7 @@ const OTHER_FORMATS: FormatId[] = [
   'pnpm-v5',
   'pnpm-v6',
   'pnpm-v9',
+  'pnpm-v13',
   'bun-text',
   'deno-v2',
   'deno-v3',
@@ -44,20 +45,21 @@ const NON_BERRY_FORMATS: FormatId[] = [
   'pnpm-v5',
   'pnpm-v6',
   'pnpm-v9',
+  'pnpm-v13',
   'bun-text',
 ]
 
 describe('interop: yarn-berry-v10 incident-pair coverage', () => {
-  it('registers all 40 ordered incident pairs exactly once', () => {
-    expect(incidentContracts).toHaveLength(40)
+  it('registers all 42 ordered incident pairs exactly once', () => {
+    expect(incidentContracts).toHaveLength(42)
     expect(new Set(incidentContracts.map(contract =>
-      `${contract.from} -> ${contract.to}`))).toHaveLength(40)
+      `${contract.from} -> ${contract.to}`))).toHaveLength(42)
   })
 
-  it('remains part of the complete 420/420 ordered-pair matrix without duplicates', () => {
-    expect(CONTRACTS).toHaveLength(420)
+  it('remains part of the complete 462/462 ordered-pair matrix without duplicates', () => {
+    expect(CONTRACTS).toHaveLength(462)
     expect(new Set(CONTRACTS.map(contract =>
-      `${contract.from} -> ${contract.to}`))).toHaveLength(420)
+      `${contract.from} -> ${contract.to}`))).toHaveLength(462)
   })
 
   it('covers both directions for every other supported format', () => {

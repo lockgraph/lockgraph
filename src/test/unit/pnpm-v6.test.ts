@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { stringify as stringifyAs } from '../../main/ts/api/format-api.ts'
 import { check, enrich, optimize, parse, stringify } from '../../main/ts/formats/pnpm-v6.ts'
 import {
   fixture,
@@ -17,7 +18,7 @@ const SPEC: PnpmFamilySpec = {
   diagPrefix: 'PNPM_V6',
   fixtureSuffix: 'pnpm-v6.lock',
   adapter: { check, parse, stringify, enrich, optimize },
-  crossVersionRejects: ['pnpm-v5.lock', 'pnpm-v9.lock'],
+  crossVersionRejects: ['pnpm-v5.lock', 'pnpm-v9.lock', 'pnpm-v13.lock'],
 }
 
 registerPnpmFlatSuite(SPEC)
@@ -114,6 +115,37 @@ describe('pnpm-v6 — stringify (top-level collapsed shape + dev flag)', () => {
     const segment = text.slice(startIdx, text.indexOf('\n  /', startIdx + 1))
     expect(segment).toContain('dependencies:')
     expect(segment).toContain('loose-envify:')
+  })
+
+  it('keeps the fields a single project has beside its dependencies at the top level', () => {
+    const lockfile = `lockfileVersion: '6.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+dependencies:
+  ms:
+    specifier: 2.1.3
+    version: 2.1.3
+
+dependenciesMeta:
+  ms:
+    injected: true
+
+packages:
+
+  /ms@2.1.3:
+    resolution: {integrity: sha512-AAAA}
+    dev: false
+
+publishDirectory: dist
+`
+    expect(stringify(parse(lockfile))).toBe(lockfile)
+
+    const moved = stringifyAs('pnpm-v9', parse(lockfile))
+    expect(moved).toMatch(/\n    dependenciesMeta:\n      ms:\n        injected: true\n    publishDirectory: dist\n/)
+    expect(moved).not.toMatch(/^(dependenciesMeta|publishDirectory)/m)
   })
 
   it('emits multi-importer block when workspace members are present', () => {

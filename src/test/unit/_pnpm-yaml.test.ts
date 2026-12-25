@@ -111,6 +111,14 @@ describe('readYaml', () => {
 })
 
 describe('emitYaml', () => {
+  it('writes a string with a long inner run of line breaks in linear time', () => {
+    const value = { deprecated: `a${'\n'.repeat(100_000)}b` }
+    const start = performance.now()
+    const text = emitYaml(value, { topLevelOrder: [] })
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(text.startsWith('deprecated: |-\n')).toBe(true)
+  })
+
   it('emits a top-level flow map, array, empty array, boolean and quoted scalar', () => {
     const out = emitYaml(
       { fm: flowMap({ a: '1', b: '2' }), arr: ['x', 'y'], empt: [], flag: true, q: quoted('9.0') },
@@ -205,5 +213,37 @@ describe('emitYaml', () => {
     const key = `pkg@1.0.0(${'x'.repeat(1100)})`
     const tree = { snapshots: { [key]: { dependencies: { 'left-pad': '1.3.0' } } } }
     expect(readYaml(emitYaml(tree, { topLevelOrder: ['snapshots'] }))).toEqual(tree)
+  })
+})
+
+describe('lists of maps', () => {
+  const TEXT = `lockfileVersion: '9.0'
+
+variants:
+  - resolution:
+      type: binary
+    targets:
+      - cpu: arm64
+        os: darwin
+      - cpu: x64
+        os: linux
+  - {}
+  - plain
+`
+
+  it('are read and written back', () => {
+    const value = readYaml(TEXT)
+
+    expect(value.variants).toEqual([
+      { resolution: { type: 'binary' }, targets: [{ cpu: 'arm64', os: 'darwin' }, { cpu: 'x64', os: 'linux' }] },
+      {},
+      'plain',
+    ])
+    expect(readYaml(emitYaml(value, { topLevelOrder: ['lockfileVersion', 'variants'] }))).toEqual(value)
+  })
+
+  it('leave quoted and one-line items alone', () => {
+    expect(readYaml("items:\n  - 'a: b'\n  - {c: d}\n  - https://example.com\n").items)
+      .toEqual(['a: b', { c: 'd' }, 'https://example.com'])
   })
 })

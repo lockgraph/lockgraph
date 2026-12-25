@@ -96,7 +96,7 @@ import {
 import type { Hash, HashOrigin, Integrity } from '../recipe/integrity.ts'
 import type { ResolutionCanonical } from '../recipe/resolution.ts'
 import { LockfileError } from '../api/errors.ts'
-import { recordRootManifestIdentity, rootVersionIsPlaceholder } from './_root-authority.ts'
+import { recordRootManifestIdentity, rootPlaceholders, type RootPlaceholder } from './_root-authority.ts'
 
 // === CONSTANTS ==============================================================
 
@@ -208,13 +208,14 @@ const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const SHA1_HEX_RE = /^[0-9a-f]{40}$/
 const FUNDING_INDEX_RE = /^\d+$/
 const ARRAY_SLOT_ROOTS: Record<string, keyof TarballPayload> = {
-  cpu: 'cpu', os: 'os', libc: 'libc', bundled: 'bundledDependencies',
+  cpu: 'cpu', os: 'os', libc: 'libc', bundled: 'bundledDependencies', workspaces: 'workspaces',
 }
 const STRING_ARRAY_SLOT_FIELDS: Array<[keyof TarballPayload, string]> = [
   ['cpu', 'cpu'],
   ['os', 'os'],
   ['libc', 'libc'],
   ['bundledDependencies', 'bundled'],
+  ['workspaces', 'workspaces'],
 ]
 
 // Canonical JSON: object keys recursively sorted (ascending UTF-16 code-unit
@@ -352,8 +353,8 @@ interface LockgraphStringifyModel {
   registries: Array<{ type: string; url: string }>
   registryKeys: string[]
   registryIndex: Map<string, number>
-  /** Index of a root whose `0.0.0` stands for a version its source never recorded. */
-  versionPlaceholderIndex: number | undefined
+  /** The fields of the root, node 0, that its source did not state. */
+  rootPlaceholders: readonly RootPlaceholder[]
 }
 
 function registryKey(registry: { type: string; url: string }): string {
@@ -370,8 +371,8 @@ function collectStringifyModel(graph: Graph): LockgraphStringifyModel {
   const registryIndex = new Map<string, number>()
   for (let index = 0; index < registryKeys.length; index++) registryIndex.set(registryKeys[index]!, index)
   const root = nodes[0]
-  const versionPlaceholderIndex = root !== undefined && rootVersionIsPlaceholder(graph, root) ? 0 : undefined
-  return { nodes, nodeIndex, payloads, registries, registryKeys, registryIndex, versionPlaceholderIndex }
+  const placeholders = root === undefined ? [] : rootPlaceholders(graph, root)
+  return { nodes, nodeIndex, payloads, registries, registryKeys, registryIndex, rootPlaceholders: placeholders }
 }
 
 function writeRegistryAndNodeRegions(body: string[], model: LockgraphStringifyModel): void {
@@ -398,7 +399,9 @@ function stringifyNodeRow(model: LockgraphStringifyModel, index: number): string
   if (node.patch !== undefined) columns.push(`patch=${escapeTsv(node.patch)}`)
   if (node.source !== undefined) columns.push(`src=${escapeTsv(node.source)}`)
   if (node.peerContext.length > 0) columns.push(`peer=${escapeTsv(node.peerContext.map(peer => `(${peer})`).join(''))}`)
-  if (model.versionPlaceholderIndex === index) columns.push(`${PLACEHOLDER_SLOT}=version`)
+  if (index === 0 && model.rootPlaceholders.length > 0) {
+    columns.push(`${PLACEHOLDER_SLOT}=${model.rootPlaceholders.join(',')}`)
+  }
   return columns.join('\t')
 }
 
@@ -628,11 +631,14 @@ function parseNodeRow(line: string, registries: Array<{ type: string; url: strin
   const slots = parseNodeSlots(fields.slice(4))
   const id = serializeNodeId(name, version, slots.peerContext, slots.patch, slots.source)
   const node = assembleNode(id, name, version, slots.peerContext, slots.patch, slots.source, slots.workspacePath)
-  if (slots.versionPlaceholder === true) {
+  if (slots.placeholders !== undefined) {
     if (slots.workspacePath !== '') {
       throw new LockfileError({ code: 'PARSE_FAILED', message: `lockgraph: placeholder= on a non-root node row: ${fields.join('\t')}` })
     }
-    recordRootManifestIdentity(node, name === '.' ? {} : { name })
+    recordRootManifestIdentity(node, {
+      ...(name === '.' ? {} : { name }),
+      ...(slots.placeholders.includes('version') ? {} : { version }),
+    }, slots.placeholders.includes('name'))
   }
   const inputs: TarballKeyInputs = { name, version }
   if (slots.patch !== undefined) inputs.patch = slots.patch
@@ -662,13 +668,16 @@ interface ParsedNodeSlots {
   patch?: string
   source?: string
   peerContext: NodeId[]
-  versionPlaceholder?: boolean
+  placeholders?: string[]
 }
 
 // A root's version column can only spell `0.0.0` for "no version recorded"
 // (a Berry `0.0.0-use.local` root), which is indistinguishable from a real
-// manifest version 0.0.0. This root-only slot keeps the two apart.
+// manifest version 0.0.0; an npm root entry without a name leaves only the top-level
+// one, which npm fills from the directory when the manifest has none. This root-only
+// slot names the columns the source did not state.
 const PLACEHOLDER_SLOT = 'placeholder'
+const PLACEHOLDER_VALUES = ['name', 'version', 'name,version']
 
 function parseNodeSlots(slots: string[]): ParsedNodeSlots {
   const parsed: ParsedNodeSlots = { peerContext: [] }
@@ -688,10 +697,10 @@ function assignNodeSlot(parsed: ParsedNodeSlots, key: string, value: string): vo
   else if (key === 'src') parsed.source = value
   else if (key === 'peer') parsed.peerContext = parsePeerContext(value)
   else if (key === PLACEHOLDER_SLOT) {
-    if (value !== 'version') {
+    if (!PLACEHOLDER_VALUES.includes(value)) {
       throw new LockfileError({ code: 'PARSE_FAILED', message: `lockgraph: unknown placeholder= field: ${value}` })
     }
-    parsed.versionPlaceholder = true
+    parsed.placeholders = value.split(',')
   }
 }
 
@@ -1546,8 +1555,8 @@ function rebuildResolution(slots: DecodedSlot[], tarballKey: TarballKey): Resolu
 // canonical resolution when it is the bare recomposable 2-key {type:'tarball',
 // url} shape (omitted, recomposed from R) all stay out. Everything else —
 // license / deprecated / cpu / os / libc /
-// bundledDependencies / engines / bin / funding, and ANY non-recomposable
-// resolution union — is flattened to dot-path `key=value` slots, NO JSON.
+// bundledDependencies / workspaces / engines / bin / funding, and ANY
+// non-recomposable resolution union — is flattened to dot-path `key=value` slots, NO JSON.
 //
 // KEY-SEGMENT ESCAPE: inside each key segment (before the first `=`) `.` → `\.`
 // and `=` → `\=` (alphabet EXACTLY {`.`,`=`}, never backslash); the whole field
@@ -1609,7 +1618,7 @@ function flattenFunding(value: unknown, path: string[], out: string[]): void {
 // Flatten the WHOLE residual TarballPayload to ordered dot-path slots. Returns
 // `[]` when the residual is empty (no F row for that tarball). Field order is
 // FIXED for byte-stability: license, deprecated, berryChecksumBareCacheKey, cpu, os, libc, bundled,
-// engines, bin, funding, resolution. An empty container ([] / {}) emits no slot.
+// workspaces, engines, bin, funding, resolution. An empty container ([] / {}) emits no slot.
 export function flattenToSlots(payload: TarballPayload, name: string, version: string): string[] {
   const out: string[] = []
   appendScalarSlots(payload, out)

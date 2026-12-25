@@ -47,10 +47,11 @@ import {
   type TarballPayload,
 } from '../graph.ts'
 import { optimizeUnreachable } from './_optimize.ts'
-import { locateAuthoritativeRootNode, npmTopLevelRootName, rootManifestIdentity } from './_root-authority.ts'
+import { locateAuthoritativeRootNode, npmTopLevelRootName, recordRootManifestIdentity, rootManifestIdentity, rootPlaceholders } from './_root-authority.ts'
 import { LockfileError } from '../api/errors.ts'
 import { adapterMutationLineageOf } from '../api/mutation-lineage.ts'
 import { parseSri, emitSriForRegistry, isEmptyIntegrity, sriRoundTrips, unparseableSriMembers } from '../recipe/integrity.ts'
+import { isStringList } from '../registry/payload.ts'
 import {
   emitDropped as patchEmitDropped,
   emitWorkspaceResolved,
@@ -225,6 +226,24 @@ function rootEntryKeyNeedsNativeCarrier(key: string, value: unknown): boolean {
 
 export function getFlatSidecar(graph: Graph): NpmSidecar | undefined {
   return sidecarByGraph.get(graph)
+}
+
+/**
+ * The root's and the workspace members' own `peerDependencies`. npm keeps them as
+ * data with no graph edge, so a target that writes these manifests from the graph
+ * alone drops them.
+ */
+export function projectPeerSubjects(graph: Graph): string[] {
+  const sidecar = sidecarByGraph.get(graph)
+  if (sidecar === undefined) return []
+  const declaresPeers = (peers: Record<string, string> | undefined): boolean =>
+    Object.keys(peers ?? {}).length > 0
+  const members = [...graph.nodes()].filter(node => node.workspacePath !== undefined
+    && node.workspacePath !== '' && declaresPeers(sidecar.nodes.get(node.id)?.peerDependencies))
+  return [
+    ...(declaresPeers(sidecar.rootMeta?.peerDependencies) ? ['root-entry:peerDependencies'] : []),
+    ...members.map(member => `package-entry:${member.workspacePath}:peerDependencies`),
+  ]
 }
 
 export function rebindAdapterState(
@@ -721,13 +740,26 @@ function addNpmRootNode(context: NpmParseContext): void {
   }
   pathToId.set('', rootId)
   idToEntry.set(rootId, rootEntry)
-  builder.addNode({
+  const node: Node = {
     id: rootId,
     name: rootName,
     version: rootVersion,
     peerContext: [],
     workspacePath: '',
-  })
+  }
+  // npm writes the root's version only when its manifest has one, and leaves the
+  // entry's name out when the manifest has none (npm 7.0 to 7.20.3 also when it
+  // equals the directory's). Record what is absent, so no writer turns the synthesized
+  // `0.0.0` or the top-level name into a fact about the manifest.
+  const name = rootEntry.name ?? lf.name
+  const version = rootEntry.version ?? lf.version
+  if (rootEntry.name === undefined || version === undefined) {
+    recordRootManifestIdentity(node, {
+      ...(name === undefined ? {} : { name }),
+      ...(version === undefined ? {} : { version }),
+    }, rootEntry.name === undefined && name !== undefined)
+  }
+  builder.addNode(node)
 }
 
 function indexNpmWorkspaceLinkNames(context: NpmParseContext): void {
@@ -1188,6 +1220,7 @@ function captureCanonicalPackageEntries(
     const carriesUnprojectableKey = Object.entries(entry.nativeEntry)
       .some(([key, value]) => !NODE_MODULES_ENTRY_KEYS.has(key)
         || (RECORD_SHAPED_PAYLOAD_KEYS.has(key) && Array.isArray(value))
+        || (key === 'workspaces' && !isStringList(value))
         || (key === 'integrity' && typeof value === 'string' && !sriRoundTrips(value)))
     if (!differingNodeIds.has(entry.nodeId) && !isManifestPlacement && !carriesUnprojectableKey) {
       entries.delete(path)
@@ -1241,6 +1274,7 @@ function hasTarballPayload(entry: NpmEntry): boolean {
     || entry.peerDependenciesMeta !== undefined
     || entry.hasInstallScript !== undefined
     || Array.isArray(entry.bundleDependencies)
+    || isStringList(entry.workspaces)
     || entry.resolved !== undefined
 }
 
@@ -1300,6 +1334,9 @@ function tarballPayloadOf(
   if (Array.isArray(entry.bundleDependencies)) {
     payload.bundledDependencies = entry.bundleDependencies.slice()
   }
+  // Any other shape stays in the exact-path native record (see the retention in
+  // captureCanonicalPackageEntries).
+  if (isStringList(entry.workspaces)) payload.workspaces = [...entry.workspaces]
   // canonical resolution from npm `resolved` URL.
   if (typeof entry.resolved === 'string' && !entry.link) {
     const canonical = parseResolutionRecipe(entry.resolved, { sourceKind: 'npm-resolved' })
@@ -1785,7 +1822,7 @@ function buildRootEntry(
 ): Record<string, unknown> {
   const body = cloneNativeRootEntry(rootMeta, config)
   const identity = rootManifestIdentity(graph, rootNode)
-  if (identity.name === undefined) delete body.name
+  if (identity.name === undefined || rootPlaceholders(graph, rootNode).includes('name')) delete body.name
   else body.name = identity.name
   if (identity.version === undefined) delete body.version
   else body.version = identity.version
@@ -1905,8 +1942,8 @@ export const NODE_MODULES_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'os',
   'libc',
   'hasInstallScript',
-  'link',
   'workspaces',
+  'link',
 ])
 
 function buildNodeModulesEntry(
@@ -1976,6 +2013,7 @@ function buildNodeModulesEntry(
   if (tarball?.libc !== undefined) body.libc = tarball.libc
   if (tarball?.peerDependenciesMeta !== undefined) body.peerDependenciesMeta = tarball.peerDependenciesMeta
   if (tarball?.hasInstallScript !== undefined) body.hasInstallScript = tarball.hasInstallScript
+  if (tarball?.workspaces !== undefined) body.workspaces = tarball.workspaces
   config.hooks?.enrichPackageEntry?.({
     graph,
     node,
@@ -2157,6 +2195,10 @@ export {
   type NpmSidecar,
 }
 
+// Resolve a dependency the way npm does: the package's own `node_modules`,
+// then the `node_modules` of each enclosing directory up to the root. A
+// workspace nested in another (`test/installation` inside `test`) therefore
+// reaches `test/node_modules` before the root's.
 export function resolveDepTarget(srcPath: string, name: string, pathToId: Map<string, string>): string | undefined {
   const candidates: string[] = []
 
@@ -2170,7 +2212,8 @@ export function resolveDepTarget(srcPath: string, name: string, pathToId: Map<st
     } else if (current.startsWith('node_modules/')) {
       current = ''
     } else {
-      current = ''
+      const slash = current.lastIndexOf('/')
+      current = slash >= 0 ? current.slice(0, slash) : ''
     }
     candidates.push(current === '' ? `node_modules/${name}` : `${current}/node_modules/${name}`)
   }

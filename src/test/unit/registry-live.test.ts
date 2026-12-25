@@ -48,6 +48,7 @@ const LODASH_BODY = {
       engines:      { node: '>=4' },
       funding:      { url: 'https://example.test/fund' },
       scripts:      { install: 'node install.js' },
+      workspaces:   ['packages/b', 'packages/a'],
     },
   },
 }
@@ -95,6 +96,7 @@ describe('registry/live — packument()', () => {
     expect(v.engines).toEqual({ node: '>=4' })
     expect(v.funding).toEqual({ url: 'https://example.test/fund' })
     expect(v.hasInstallScript).toBe(true)
+    expect(v.workspaces).toEqual(['packages/b', 'packages/a'])
   })
 
   it('returns undefined on 404 (no throw)', async () => {

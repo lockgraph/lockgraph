@@ -40,19 +40,45 @@ export interface PnpmFamilyAdapter {
   optimize(graph: Graph, options?: {}): { graph: Graph; diagnostics: Diagnostic[] }
 }
 
+/** How a family member spells what the shared suite looks for in its text. */
+export interface PnpmFamilyText {
+  header: string
+  setting: string
+  settings: RegExp
+  scopedKeys: readonly string[]
+  resolution: string
+  patch: readonly string[]
+}
+
+const yamlText = (lockfileVersion: string): PnpmFamilyText => ({
+  header: `lockfileVersion: '${lockfileVersion}'\n`,
+  setting: '\n  autoInstallPeers:',
+  settings: /settings:\n  autoInstallPeers: (true|false)\n  excludeLinksFromLockfile: (true|false)/,
+  scopedKeys: ["'@sindresorhus/is", "'@types/node"],
+  resolution: 'resolution: {integrity: sha512-',
+  patch: ['overrides:', 'patch:'],
+})
+
+export const textOf = (spec: PnpmFamilySpec): PnpmFamilyText => spec.text ?? yamlText(spec.lockfileVersion)
+export const fixturesOf = (spec: PnpmFamilySpec): readonly FixtureName[] => spec.fixtures ?? FIXTURES
+
 export interface PnpmFamilySpec {
   /** Display label, e.g. 'pnpm-v6', 'pnpm-v9'. */
   label: string
   /** Lockfile version literal (quoted string scalar). */
-  lockfileVersion: '6.0' | '9.0'
+  lockfileVersion: '6.0' | '9.0' | '13.0'
   /** Diagnostic prefix per. */
-  diagPrefix: 'PNPM_V6' | 'PNPM_V9'
+  diagPrefix: 'PNPM_V6' | 'PNPM_V9' | 'PNPM_V13'
   /** Fixture file extension (matches the version slug). */
-  fixtureSuffix: 'pnpm-v6.lock' | 'pnpm-v9.lock'
+  fixtureSuffix: 'pnpm-v6.lock' | 'pnpm-v9.lock' | 'pnpm-v13.lock'
+  /** The fixtures that have a lock of this format; all of them by default. */
+  fixtures?: readonly FixtureName[]
+  /** Set for a format that is not laid out as YAML blocks. */
+  text?: PnpmFamilyText
   /** Adapter under test. */
   adapter: PnpmFamilyAdapter
   /** Cross-version sibling fixture suffixes that this adapter must reject. */
-  crossVersionRejects: ReadonlyArray<'pnpm-v5.lock' | 'pnpm-v6.lock' | 'pnpm-v9.lock'>
+  crossVersionRejects: ReadonlyArray<'pnpm-v5.lock' | 'pnpm-v6.lock' | 'pnpm-v9.lock' | 'pnpm-v13.lock'>
 }
 
 export function parseFixtureGraph(spec: PnpmFamilySpec, name: FixtureName): Graph {

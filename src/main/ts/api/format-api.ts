@@ -1,3 +1,4 @@
+import { PACKAGE_METADATA_FIELDS } from '../registry/payload.ts'
 import type {
   Diagnostic,
   EdgeKind,
@@ -21,6 +22,7 @@ import {
   detectFormat,
   formatAdapterStateCompatible,
   formatAdapterStateSubjects,
+  formatIncidentalStateSubjects,
   hasFormatAdapterState,
   parseFormat,
   stringifyFormat,
@@ -30,7 +32,7 @@ import {
   adapterMutationLineageOf,
   attachParsedMutationLineage,
 } from './mutation-lineage.ts'
-import { getFlatSidecar } from '../formats/_npm-core.ts'
+import { getFlatSidecar, projectPeerSubjects } from '../formats/_npm-core.ts'
 import { npmTopLevelRootName, rootManifestIdentity } from '../formats/_root-authority.ts'
 import { npm4ManifestExtensionFeatureOf } from '../formats/npm-4.ts'
 import {
@@ -68,7 +70,7 @@ import { governingOverrideFor } from '../recipe/descriptor-resolve.ts'
 import {
   emitBerryChecksum,
   emitSri,
-  emitSriForRegistry,
+  emitSriForBun,
   parseBerryChecksum,
   parseSri,
   type Integrity,
@@ -93,6 +95,7 @@ import {
   mergeOverrides,
   rememberManifestOverrides,
 } from '../recipe/override-carrier.ts'
+import { trimTrailing } from '../recipe/trim-trailing.ts'
 
 // === PROJECTION-AWARE STRINGIFY =============================================
 
@@ -112,7 +115,7 @@ function observedPolicyCarrier(
 ): readonly OverrideConstraint[] | null | undefined {
   const carrier = format === 'pnpm-v5'
     ? pnpmV5.getPnpmV5OverridesCanonical(graph)
-    : format === 'pnpm-v6' || format === 'pnpm-v9'
+    : format === 'pnpm-v6' || format === 'pnpm-v9' || format === 'pnpm-v13'
       ? getPnpmOverridesCanonical(graph)
       : isBunTextFormat(format)
         ? bunText.getBunOverridesCanonical(graph)
@@ -126,7 +129,7 @@ function observedManifestKnowledge(
   format: FormatId,
   graph: Graph,
 ): InternalEvidenceState['observedManifestKnowledge'] {
-  if (format !== 'pnpm-v6' && format !== 'pnpm-v9' && format !== 'npm-4') return undefined
+  if (format !== 'pnpm-v6' && format !== 'pnpm-v9' && format !== 'pnpm-v13' && format !== 'npm-4') return undefined
   const observed = format === 'npm-4'
     ? npm4ManifestExtensionFeatureOf(graph)
     : pnpmManifestExtensionFeatureOf(graph)
@@ -232,7 +235,10 @@ export function stringifyProjected(
   const lineage = adapterMutationLineageOf(graph)
   if (lineage !== undefined
     && !formatAdapterStateCompatible(lineage.sourceFormat, format)) {
-    for (const subject of lineage.adapterStateSubjects) {
+    const dropped = isBunTextFormat(format)
+      ? [...lineage.adapterStateSubjects, ...projectPeerSubjects(graph)]
+      : lineage.adapterStateSubjects
+    for (const subject of dropped) {
       emittedDiagnostics.push(assessedDiagnostic(
         'COMPLETENESS_ADAPTER_STATE_LOST',
         `${lineage.sourceFormat} native carrier ${JSON.stringify(subject)} is same-format only and is dropped by ${format}`,
@@ -242,6 +248,14 @@ export function stringifyProjected(
           target: format,
         },
       ))
+    }
+    for (const subject of formatIncidentalStateSubjects(lineage.sourceFormat, graph, format)) {
+      emittedDiagnostics.push({
+        code: 'PNPM_ONLY_STATE_DROPPED',
+        severity: 'warning',
+        message: `${JSON.stringify(subject)} is for pnpm alone and is left out of ${format}`,
+        data: { feature: subject, sourceFormat: lineage.sourceFormat, target: format },
+      })
     }
   }
   if (lineage?.mutated === true
@@ -539,7 +553,7 @@ function normalizedRegistryAuthority(value: string): string | undefined {
     // Userinfo is authentication input, never part of a canonical source URL.
     url.username = ''
     url.password = ''
-    return url.toString().replace(/\/+$/, '')
+    return trimTrailing(url.toString(), '/')
   } catch {
     return undefined
   }
@@ -906,6 +920,7 @@ function snapshotTarballs(graph: Graph, projection: TargetProjection, nodeIds: R
       ? projection.integrities.get(key)
       : payload.integrity
     const metadataDrops = projection.metadataDrops?.get(key)
+    const peerDependencies = payload.peerDependencies && (projection.peerDependencies?.get(key) ?? payload.peerDependencies)
     const projected = {
       ...(integrity === undefined ? {} : { integrity }),
       ...(payload.berryChecksumCacheKey === undefined || (projection.berryChecksumCacheKey ?? true) === false ? {} : {
@@ -914,27 +929,11 @@ function snapshotTarballs(graph: Graph, projection: TargetProjection, nodeIds: R
       ...(payload.berryChecksumBareCacheKey === undefined || (projection.berryChecksumBareCacheKey ?? true) === false ? {} : {
         berryChecksumBareCacheKey: payload.berryChecksumBareCacheKey,
       }),
-      ...(payload.engines === undefined || metadataDrops?.has('engines') ? {} : { engines: payload.engines }),
-      ...(payload.funding === undefined || metadataDrops?.has('funding') ? {} : { funding: payload.funding }),
-      ...(payload.license === undefined || metadataDrops?.has('license') ? {} : { license: payload.license }),
-      ...(payload.bin === undefined || metadataDrops?.has('bin') ? {} : { bin: payload.bin }),
-      ...(payload.deprecated === undefined || metadataDrops?.has('deprecated') ? {} : { deprecated: payload.deprecated }),
-      ...(payload.cpu === undefined || metadataDrops?.has('cpu') ? {} : { cpu: payload.cpu }),
-      ...(payload.os === undefined || metadataDrops?.has('os') ? {} : { os: payload.os }),
-      ...(payload.libc === undefined || metadataDrops?.has('libc') ? {} : { libc: payload.libc }),
-      ...(payload.hasInstallScript === undefined || metadataDrops?.has('hasInstallScript') ? {} : {
-        hasInstallScript: payload.hasInstallScript,
-      }),
-      ...(payload.bundledDependencies === undefined || metadataDrops?.has('bundledDependencies') ? {} : {
-        bundledDependencies: payload.bundledDependencies,
-      }),
+      ...Object.fromEntries(PACKAGE_METADATA_FIELDS
+        .filter(field => payload[field] !== undefined && !metadataDrops?.has(field))
+        .map(field => [field, payload[field]])),
       ...(resolution === undefined ? {} : { resolution }),
-      ...(payload.peerDependencies === undefined || metadataDrops?.has('peerDependencies') ? {} : {
-        peerDependencies: projection.peerDependencies?.get(key) ?? payload.peerDependencies,
-      }),
-      ...(payload.peerDependenciesMeta === undefined || metadataDrops?.has('peerDependenciesMeta') ? {} : {
-        peerDependenciesMeta: payload.peerDependenciesMeta,
-      }),
+      ...(peerDependencies === undefined || metadataDrops?.has('peerDependencies') ? {} : { peerDependencies }),
     }
     // A payload whose only content was a target-dropped structural-expected metadata
     // field (a completed node carrying only `engines`) projects to `{}`; the target
@@ -989,7 +988,7 @@ function projectedTargetIntegrities(
       continue
     }
     const sri = isBunTextFormat(target)
-      ? emitSriForRegistry(payload.integrity, payload.nativeResolution)
+      ? emitSriForBun(payload.integrity, payload.nativeResolution)
       : emitSri(payload.integrity!)
     projected.set(key, sri === undefined ? undefined : parseSri(sri))
   }
@@ -1264,6 +1263,22 @@ function projectedDenoEdgeRanges(
   return output.size === 0 ? undefined : output
 }
 
+/** bun-text writes these into each package entry, and its parse keeps them as adapter
+ * state rather than tarball metadata, so a reparse has none to compare. A new entry
+ * always carries them, and an entry the lock had keeps bun's own spelling. */
+const BUN_ENTRY_METADATA_FIELDS = [
+  'bin', 'os', 'cpu', 'libc', 'hasInstallScript', 'bundledDependencies', 'peerDependencies', 'peerDependenciesMeta',
+] as const satisfies readonly PackageMetadataField[]
+
+function withDroppedFields(
+  graph: Graph,
+  structural: ReadonlyMap<string, ReadonlySet<PackageMetadataField>> | undefined,
+  fields: readonly PackageMetadataField[],
+): ReadonlyMap<string, ReadonlySet<PackageMetadataField>> {
+  return new Map([...graph.tarballs()].map(([key]) =>
+    [key, new Set([...structural?.get(key) ?? [], ...fields])]))
+}
+
 const CONDITION_METADATA_FIELDS = ['os', 'cpu', 'libc'] as const
 
 /** Berry serializes platform metadata through `conditions:` and reparses it as
@@ -1274,6 +1289,7 @@ function projectedConditionsMetadataDrops(
   target: FormatId,
   structural: ReadonlyMap<string, ReadonlySet<PackageMetadataField>> | undefined,
 ): ReadonlyMap<string, ReadonlySet<PackageMetadataField>> | undefined {
+  if (isBunTextFormat(target)) return withDroppedFields(graph, structural, BUN_ENTRY_METADATA_FIELDS)
   if (!target.startsWith('yarn-berry-')
     || !targetProfileOf({ format: target }).capabilities.conditions) return structural
 
